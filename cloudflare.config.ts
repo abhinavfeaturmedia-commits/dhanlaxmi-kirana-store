@@ -34,11 +34,8 @@ export default defineConfig({
       TURSO_DATABASE_URL: bindings.secret(),
       TURSO_AUTH_TOKEN: bindings.secret(),
       SESSION_SECRET: bindings.secret(),
-      RAZORPAY_KEY_ID: bindings.secret(),
-      RAZORPAY_KEY_SECRET: bindings.secret(),
-      RAZORPAY_WEBHOOK_SECRET: bindings.secret(),
-      SMS_API_KEY: bindings.secret(),
-      FIREBASE_WEB_API_KEY: bindings.secret(),
+      // Optional integrations (RAZORPAY_*, SMS_API_KEY, FIREBASE_WEB_API_KEY) can be added
+      // in Cloudflare Dashboard > Variables & Secrets anytime without blocking CI deploys.
     },
   },
 });
