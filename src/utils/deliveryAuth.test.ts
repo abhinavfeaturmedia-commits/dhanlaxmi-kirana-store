@@ -183,9 +183,10 @@ test('mergeStaffWithSeed preserves built-in delivery drivers when older cloud sn
   assert.ok(merged.some((s) => s.id === 'staff-drv-2'));
 
   // Respects owner suspension override on a seeded driver
+  const seededDriver = SEED_STAFF.find((s) => s.id === 'staff-drv-1')!;
   const suspendedCloud: StaffMember[] = [
     ...olderCloudStaff,
-    { ...SEED_STAFF[4], active: false },
+    { ...seededDriver, active: false },
   ];
   const mergedWithOverride = mergeStaffWithSeed(suspendedCloud, SEED_STAFF);
   const kiran = mergedWithOverride.find((s) => s.id === 'staff-drv-1');

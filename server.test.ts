@@ -21,6 +21,14 @@ async function startTestServer() {
         displayName: 'Store Owner',
       };
     }
+    if (idToken === 'co-owner-token') {
+      return {
+        uid: 'uid-co-owner-test',
+        email: 'avdhutkarande007@gmail.com',
+        emailVerified: true,
+        displayName: 'Avdhut Karande',
+      };
+    }
     if (idToken === 'customer-token') {
       return {
         uid: 'uid-cust-test',
@@ -568,6 +576,29 @@ test('Turso pagination, search, overview metrics, customer persistence, staff-ro
     assert.equal(ownerRoleRes.status, 200);
     const ownerRoleBody = (await ownerRoleRes.json()) as { staffMember: { role: string } | null };
     assert.equal(ownerRoleBody.staffMember?.role, 'owner');
+
+    const coOwnerRoleRes = await fetch(`${baseUrl}/api/auth/staff-role`, {
+      headers: { Authorization: 'Bearer co-owner-token' },
+    });
+    assert.equal(coOwnerRoleRes.status, 200);
+    const coOwnerRoleBody = (await coOwnerRoleRes.json()) as {
+      staffMember: { role: string; email: string } | null;
+    };
+    assert.equal(coOwnerRoleBody.staffMember?.role, 'owner');
+    assert.equal(coOwnerRoleBody.staffMember?.email, 'avdhutkarande007@gmail.com');
+
+    const coOwnerSnapRes = await fetch(`${baseUrl}/api/admin/snapshot`, {
+      headers: { Authorization: 'Bearer co-owner-token' },
+    });
+    assert.equal(coOwnerSnapRes.status, 200);
+    const coOwnerSnap = (await coOwnerSnapRes.json()) as {
+      staff: Array<{ email: string; role: string }>;
+    };
+    assert.ok(
+      coOwnerSnap.staff.some(
+        (s) => s.email === 'avdhutkarande007@gmail.com' && s.role === 'owner'
+      )
+    );
 
     // 4. Customer cart, preferences & addresses persist cleanly across requests in Turso
     const putCartRes = await fetch(`${baseUrl}/api/customer/cart`, {

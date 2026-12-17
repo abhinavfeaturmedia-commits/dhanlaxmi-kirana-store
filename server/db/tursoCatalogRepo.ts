@@ -7,6 +7,7 @@ import {
   SEED_PRODUCTS,
   SEED_STAFF,
   SEED_STORE_SETTINGS,
+  isBootstrappedOwnerEmail,
 } from '../../src/data/seedCatalog.ts';
 import {
   makeCategorySlug,
@@ -314,12 +315,13 @@ export class TursoCatalogRepo {
     await ensureDatabaseReady(this.db);
     const email = authUser.email.trim().toLowerCase();
     if (!authUser.emailVerified || !email) return null;
-    if (email === BOOTSTRAPPED_OWNER_EMAIL) {
+    if (isBootstrappedOwnerEmail(email)) {
+      const matchedOwner = SEED_STAFF.find((s) => s.email.toLowerCase() === email);
       return {
         uid: authUser.uid,
         email,
         role: 'owner',
-        name: authUser.displayName || 'Store Owner',
+        name: authUser.displayName || matchedOwner?.name || 'Store Owner',
       };
     }
 

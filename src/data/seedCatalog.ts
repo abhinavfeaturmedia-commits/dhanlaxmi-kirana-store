@@ -1488,11 +1488,32 @@ export const SEED_DELIVERY_ZONES: DeliveryZone[] = [
   },
 ];
 
+export const BOOTSTRAPPED_OWNER_EMAILS = new Set([
+  'abhinavgaikwad063@gmail.com',
+  'avdhutkarande007@gmail.com',
+]);
+
+/**
+ * Checks whether an email address belongs to one of the bootstrapped store owners.
+ */
+export function isBootstrappedOwnerEmail(email?: string | null): boolean {
+  return Boolean(email && BOOTSTRAPPED_OWNER_EMAILS.has(email.trim().toLowerCase()));
+}
+
 export const SEED_STAFF: StaffMember[] = [
   {
     id: 'staff-owner-1',
     email: 'abhinavgaikwad063@gmail.com',
     name: 'Abhinav Gaikwad',
+    role: 'owner',
+    active: true,
+    createdAt: TWO_DAYS_AGO_ISO,
+    updatedAt: NOW_ISO,
+  },
+  {
+    id: 'staff-owner-2',
+    email: 'avdhutkarande007@gmail.com',
+    name: 'Avdhut Karande',
     role: 'owner',
     active: true,
     createdAt: TWO_DAYS_AGO_ISO,

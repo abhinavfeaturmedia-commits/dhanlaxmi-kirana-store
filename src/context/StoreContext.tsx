@@ -19,6 +19,7 @@ import {
   SEED_PRODUCTS,
   SEED_RECIPES,
   SEED_STORE_SETTINGS,
+  isBootstrappedOwnerEmail,
 } from '../data/seedCatalog';
 import {
   calculateCartTotals,
@@ -66,7 +67,6 @@ import {
   type DriverOrderView,
 } from '../utils/deliveryAuth';
 
-const OWNER_EMAIL = 'abhinavgaikwad063@gmail.com';
 const SEED_ORDER_IDS = new Set(SEED_ORDERS.map((o) => o.id));
 
 const STORAGE_KEYS = {
@@ -678,11 +678,8 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     void fetchServerCatalog();
   }, [fetchServerCatalog]);
 
-  const isVerifiedOwner = Boolean(user?.email === OWNER_EMAIL && user.emailVerified);
-
-  const googleStaffMatch = useMemo(() => {
+  const matchedStaffRow = useMemo(() => {
     if (!user?.email || !user.emailVerified) return null;
-    if (user.email === OWNER_EMAIL) return null;
     return (
       staff.find(
         (s) =>
@@ -691,6 +688,16 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ) || null
     );
   }, [user, staff]);
+
+  const isVerifiedOwner = Boolean(
+    user?.emailVerified &&
+      (isBootstrappedOwnerEmail(user.email) || matchedStaffRow?.role === 'owner')
+  );
+
+  const googleStaffMatch = useMemo(() => {
+    if (!matchedStaffRow || isVerifiedOwner) return null;
+    return matchedStaffRow;
+  }, [matchedStaffRow, isVerifiedOwner]);
 
   const deliveryDriverSession = useMemo<DeliveryDriverSession | null>(() => {
     if (googleStaffMatch?.role === 'delivery_driver') {
@@ -1570,7 +1577,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }>(sessionRes, 'Unable to verify delivery partner Google sign-in.');
       if (!sessionRes.ok || !sessionData.authenticated || !sessionData.driver) {
         const signedEmail = (res.user?.email || '').trim().toLowerCase();
-        if (signedEmail === OWNER_EMAIL) {
+        if (isBootstrappedOwnerEmail(signedEmail)) {
           const msg =
             'You signed in with the Store Owner Google account. Use Mobile + PIN for a Delivery Partner account.';
           showToast(msg);
