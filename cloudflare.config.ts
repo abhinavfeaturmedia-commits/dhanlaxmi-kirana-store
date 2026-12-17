@@ -2,7 +2,7 @@ import { bindings, defineConfig } from 'cf/config';
 
 export default defineConfig({
   worker: {
-    name: 'dhanlaxmi-kirana-store',
+    name: 'shop',
     entrypoint: './src/worker/index.ts',
     compatibilityDate: '2026-12-10',
     compatibilityFlags: ['nodejs_compat'],
