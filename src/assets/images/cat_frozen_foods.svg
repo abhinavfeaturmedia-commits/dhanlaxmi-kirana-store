@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#dbeafe"/>
+    </radialGradient>
+    <linearGradient id="tub" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f1f5f9"/>
+    </linearGradient>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#1e3a8a" flood-opacity="0.12"/>
+    </filter>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <ellipse cx="160" cy="250" rx="108" ry="15" fill="#bfdbfe" opacity="0.7"/>
+  <!-- Ice Cream Tub -->
+  <g filter="url(#sh)">
+    <path d="M74 118 L186 118 L174 236 C173 242 166 246 158 246 L102 246 C94 246 87 242 86 236 Z" fill="url(#tub)" stroke="#cbd5e1" stroke-width="2"/>
+    <rect x="68" y="102" width="124" height="22" rx="11" fill="#38bdf8"/>
+    <rect x="88" y="144" width="84" height="62" rx="12" fill="#e0f2fe"/>
+    <circle cx="130" cy="172" r="20" fill="#fef3c7"/>
+    <circle cx="136" cy="166" r="14" fill="#fde68a" opacity="0.6"/>
+  </g>
+  <!-- Crispy Nuggets & Green Peas Bowl -->
+  <g filter="url(#sh)">
+    <path d="M168 184 L268 184 C264 226 242 246 218 246 C194 246 172 226 168 184 Z" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+    <!-- Nuggets -->
+    <ellipse cx="198" cy="178" rx="16" ry="11" fill="#f59e0b"/>
+    <ellipse cx="222" cy="172" rx="18" ry="12" fill="#fbbf24"/>
+    <ellipse cx="242" cy="180" rx="15" ry="10" fill="#d97706"/>
+    <!-- Peas -->
+    <circle cx="190" cy="190" r="8" fill="#22c55e"/>
+    <circle cx="212" cy="188" r="9" fill="#16a34a"/>
+    <circle cx="234" cy="190" r="8" fill="#4ade80"/>
+    <circle cx="204" cy="176" r="7" fill="#16a34a"/>
+  </g>
+  <!-- Subtle Frost Crystals -->
+  <g stroke="#60a5fa" stroke-width="2.5" stroke-linecap="round" opacity="0.7">
+    <path d="M236 74 V98 M225 80 L247 92 M247 80 L225 92"/>
+    <path d="M78 72 V90 M70 76 L86 86 M86 76 L70 86"/>
+  </g>
+</svg>

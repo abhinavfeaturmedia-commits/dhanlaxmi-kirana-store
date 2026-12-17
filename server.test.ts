@@ -1,0 +1,756 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import type http from 'node:http';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createStoreApp, type FirebaseAuthIdentity } from './server.ts';
+import { SEED_PRODUCTS } from './src/data/seedCatalog.ts';
+import { generateDeliverySchedulePlan } from './src/utils/calendar.ts';
+
+async function startTestServer() {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-kirana-test-'));
+  const stateFilePath = path.join(tempDir, 'store-state.json');
+
+  const verifyFirebaseToken = async (idToken: string): Promise<FirebaseAuthIdentity | null> => {
+    if (idToken === 'owner-token') {
+      return {
+        uid: 'uid-owner-test',
+        email: 'abhinavgaikwad063@gmail.com',
+        emailVerified: true,
+        displayName: 'Store Owner',
+      };
+    }
+    if (idToken === 'customer-token') {
+      return {
+        uid: 'uid-cust-test',
+        email: 'shopper@example.com',
+        emailVerified: true,
+        displayName: 'Kolhapur Shopper',
+      };
+    }
+    return null;
+  };
+
+  const { app, service, dbClient } = createStoreApp({
+    stateFilePath,
+    verifyFirebaseToken,
+  });
+
+  const server = await new Promise<http.Server>((resolve) => {
+    const s = app.listen(0, () => resolve(s));
+  });
+  const addr = server.address();
+  const port = typeof addr === 'object' && addr ? addr.port : 0;
+  const baseUrl = `http://127.0.0.1:${port}`;
+
+  const close = async () => {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    try {
+      dbClient.close();
+    } catch {
+      // Ignore already closed client
+    }
+    try {
+      fs.rmSync(tempDir, { recursive: true, force: true });
+    } catch {
+      // Windows SQLite WAL handle cleanup fallback
+    }
+  };
+
+  return { baseUrl, service, close };
+}
+
+test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR review, restock, wallet refund & driver flows', async () => {
+  const { baseUrl, close } = await startTestServer();
+  try {
+    // 1. Health & JSON 404 for unknown /api/* route
+    const healthRes = await fetch(`${baseUrl}/api/health`);
+    assert.equal(healthRes.status, 200);
+    const notFoundRes = await fetch(`${baseUrl}/api/non-existent-endpoint`);
+    assert.equal(notFoundRes.status, 404);
+    assert.ok((notFoundRes.headers.get('content-type') || '').includes('application/json'));
+
+    // 2. Unauthenticated & non-staff admin requests rejected
+    const unauthAdmin = await fetch(`${baseUrl}/api/admin/snapshot`);
+    assert.equal(unauthAdmin.status, 401);
+    const shopperAdmin = await fetch(`${baseUrl}/api/admin/snapshot`, {
+      headers: { Authorization: 'Bearer customer-token' },
+    });
+    assert.equal(shopperAdmin.status, 403);
+
+    const ownerAdmin = await fetch(`${baseUrl}/api/admin/snapshot`, {
+      headers: { Authorization: 'Bearer owner-token' },
+    });
+    assert.equal(ownerAdmin.status, 200);
+    const adminSnap = (await ownerAdmin.json()) as {
+      role: string;
+      orders: unknown[];
+      staff: unknown[];
+    };
+    assert.equal(adminSnap.role, 'owner');
+    assert.ok(Array.isArray(adminSnap.orders));
+    assert.ok(adminSnap.staff.length > 0);
+
+    // 3. 2-step Phone OTP Login
+    const badOtpReq = await fetch(`${baseUrl}/api/auth/phone/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '1234' }),
+    });
+    assert.equal(badOtpReq.status, 400);
+
+    const otpReq = await fetch(`${baseUrl}/api/auth/phone/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9823456789' }),
+    });
+    assert.equal(otpReq.status, 200);
+    const otpData = (await otpReq.json()) as { sent: boolean; previewOtp: string };
+    assert.equal(otpData.sent, true);
+    assert.equal(otpData.previewOtp.length, 6);
+
+    const wrongVerify = await fetch(`${baseUrl}/api/auth/phone/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9823456789', code: '000000' }),
+    });
+    assert.equal(wrongVerify.status, 401);
+
+    const okVerify = await fetch(`${baseUrl}/api/auth/phone/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9823456789', code: otpData.previewOtp, name: 'Meera Patil' }),
+    });
+    assert.equal(okVerify.status, 200);
+    const verifiedSession = (await okVerify.json()) as { verified: boolean; token: string };
+    assert.equal(verifiedSession.verified, true);
+    assert.ok(verifiedSession.token.length > 10);
+
+    // 4. Reject out-of-zone PIN & ignore tampered ₹1 amount on create-order
+    const atta = SEED_PRODUCTS.find((p) => p.id === 'prod-atta-5kg')!;
+    const cartItems = [
+      {
+        productId: atta.id,
+        variantId: atta.variants[0].id,
+        variantLabel: atta.variants[0].label,
+        quantity: 2,
+      },
+    ];
+
+    const badPinVal = await fetch(`${baseUrl}/api/orders/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cartItems, pincode: '400001' }),
+    });
+    assert.equal(badPinVal.status, 400);
+
+    const payIntentRes = await fetch(`${baseUrl}/api/payments/create-order`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-customer-token': verifiedSession.token,
+      },
+      body: JSON.stringify({
+        cartItems,
+        pincode: '416012',
+        amount: 1, // Attacker tries to pay ₹1 instead of real cart total
+        idempotencyKey: 'idem-tamper-check-1',
+        method: 'UPI_QR',
+      }),
+    });
+    assert.equal(payIntentRes.status, 200);
+    const payIntent = (await payIntentRes.json()) as {
+      gatewayOrderId: string;
+      amountInr: number;
+    };
+    assert.ok(payIntent.amountInr > 100);
+
+    // 5. Reject placing UPI order with unverified / blank UTR intent
+    const blankUtrOrder = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-customer-token': verifiedSession.token,
+      },
+      body: JSON.stringify({
+        customerName: 'Meera Patil',
+        customerPhone: '9823456789',
+        deliveryAddress: {
+          fullName: 'Meera Patil',
+          phone: '9823456789',
+          houseFlat: '14, Laxmi Niwas',
+          street: 'Mahadwar Road',
+          area: 'Shivaji Peth',
+          city: 'Kolhapur',
+          pincode: '416012',
+        },
+        cartItems,
+        paymentMethod: 'UPI_QR',
+        gatewayOrderId: payIntent.gatewayOrderId,
+        idempotencyKey: 'idem-order-1',
+      }),
+    });
+    assert.equal(blankUtrOrder.status, 402);
+
+    // 6. Submit 12-digit UTR -> order enters 'pending' paymentStatus & deducts stock
+    const submitUtrRes = await fetch(`${baseUrl}/api/payments/submit-utr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gatewayOrderId: payIntent.gatewayOrderId,
+        utrNumber: '412345678901',
+      }),
+    });
+    assert.equal(submitUtrRes.status, 200);
+
+    // Duplicate UTR across a fresh session rejected (409)
+    const intent2Res = await fetch(`${baseUrl}/api/payments/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cartItems, pincode: '416012', idempotencyKey: 'idem-2', method: 'UPI_QR' }),
+    });
+    const intent2 = (await intent2Res.json()) as { gatewayOrderId: string };
+    const dupUtrRes = await fetch(`${baseUrl}/api/payments/submit-utr`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gatewayOrderId: intent2.gatewayOrderId,
+        utrNumber: '412345678901',
+      }),
+    });
+    assert.equal(dupUtrRes.status, 409);
+
+    const createOrderRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-customer-token': verifiedSession.token,
+      },
+      body: JSON.stringify({
+        customerName: 'Meera Patil',
+        customerPhone: '9823456789',
+        deliveryAddress: {
+          fullName: 'Meera Patil',
+          phone: '9823456789',
+          houseFlat: '14, Laxmi Niwas',
+          street: 'Mahadwar Road',
+          area: 'Shivaji Peth',
+          city: 'Kolhapur',
+          pincode: '416012',
+        },
+        cartItems,
+        paymentMethod: 'UPI_QR',
+        gatewayOrderId: payIntent.gatewayOrderId,
+        idempotencyKey: 'idem-order-1',
+      }),
+    });
+    assert.equal(createOrderRes.status, 201);
+    const createdOrderData = (await createOrderRes.json()) as {
+      order: { id: string; paymentStatus: string; grandTotal: number; inventoryDeducted: boolean };
+      updatedProducts: Array<{ id: string; stockQty: number }>;
+    };
+    assert.equal(createdOrderData.order.paymentStatus, 'pending');
+    assert.equal(createdOrderData.order.inventoryDeducted, false);
+    assert.equal(createdOrderData.updatedProducts.length, 0);
+
+    // 7. Store owner verifies UTR -> status moves to 'paid' and inventory is deducted atomically
+    const verifyPayRes = await fetch(`${baseUrl}/api/orders/${createdOrderData.order.id}/verify-payment`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer owner-token',
+      },
+      body: JSON.stringify({ decision: 'approve' }),
+    });
+    assert.equal(verifyPayRes.status, 200);
+    const verifyPayData = (await verifyPayRes.json()) as {
+      order: { paymentStatus: string; inventoryDeducted: boolean };
+      updatedProducts: Array<{ id: string; stockQty: number }>;
+    };
+    assert.equal(verifyPayData.order.paymentStatus, 'paid');
+    assert.equal(verifyPayData.order.inventoryDeducted, true);
+    const stockAfterApprove = verifyPayData.updatedProducts.find((p) => p.id === atta.id)!.stockQty;
+    assert.equal(stockAfterApprove, atta.stockQty - 2);
+
+    // 8. Partial refund to Store Credit Wallet & verify customer wallet balance applies
+    const refundRes = await fetch(`${baseUrl}/api/payments/refund`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer owner-token',
+      },
+      body: JSON.stringify({
+        orderId: createdOrderData.order.id,
+        amount: 25,
+        reason: 'Tomato item weight adjustment',
+        creditToWallet: true,
+      }),
+    });
+    assert.equal(refundRes.status, 200);
+    const refundData = (await refundRes.json()) as {
+      order: { refundedAmount: number };
+    };
+    assert.equal(refundData.order.refundedAmount, 25);
+
+    const custOrdersRes = await fetch(`${baseUrl}/api/customer/orders`, {
+      headers: { 'x-customer-token': verifiedSession.token },
+    });
+    assert.equal(custOrdersRes.status, 200);
+    const custOrdersData = (await custOrdersRes.json()) as { walletBalance: number };
+    assert.equal(custOrdersData.walletBalance, 25);
+
+    // 9. Place COD order & test Cancel -> automatic stock restock + Ready -> Driver claim/unclaim/fail/complete
+    const codRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-customer-token': verifiedSession.token,
+      },
+      body: JSON.stringify({
+        customerName: 'Meera Patil',
+        customerPhone: '9823456789',
+        deliveryAddress: {
+          fullName: 'Meera Patil',
+          phone: '9823456789',
+          houseFlat: '14, Laxmi Niwas',
+          street: 'Mahadwar Road',
+          area: 'Shivaji Peth',
+          city: 'Kolhapur',
+          pincode: '416012',
+        },
+        cartItems: [
+          {
+            productId: atta.id,
+            variantId: atta.variants[0].id,
+            variantLabel: atta.variants[0].label,
+            quantity: 1,
+          },
+        ],
+        paymentMethod: 'COD',
+        walletUseRequested: true,
+        idempotencyKey: 'idem-cod-wallet-1',
+      }),
+    });
+    assert.equal(codRes.status, 201);
+    const codPayload = (await codRes.json()) as {
+      order: { id: string; walletUsed: number; grandTotal: number };
+      walletBalance: number;
+    };
+    assert.equal(codPayload.order.walletUsed, 25);
+    assert.equal(codPayload.walletBalance, 0);
+
+    // Advance order to Ready for Delivery, then test Rider PIN login, Claim, Unclaim, Claim, Start, Fail, Claim, Start, Cash Complete
+    const readyRes = await fetch(`${baseUrl}/api/orders/${codPayload.order.id}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ nextStatus: 'Ready for Delivery' }),
+    });
+    assert.equal(readyRes.status, 200);
+
+    const drvLoginRes = await fetch(`${baseUrl}/api/delivery/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9822011223', pin: '1234' }),
+    });
+    assert.equal(drvLoginRes.status, 200);
+    const drvLogin = (await drvLoginRes.json()) as { token: string };
+
+    const claim1 = await fetch(`${baseUrl}/api/delivery/orders/${codPayload.order.id}/claim`, {
+      method: 'POST',
+      headers: { 'x-driver-token': drvLogin.token },
+    });
+    assert.equal(claim1.status, 200);
+
+    const unclaim = await fetch(`${baseUrl}/api/delivery/orders/${codPayload.order.id}/unclaim`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-driver-token': drvLogin.token },
+      body: JSON.stringify({ reason: 'Bike tyre puncture' }),
+    });
+    assert.equal(unclaim.status, 200);
+
+    const claim2 = await fetch(`${baseUrl}/api/delivery/orders/${codPayload.order.id}/claim`, {
+      method: 'POST',
+      headers: { 'x-driver-token': drvLogin.token },
+    });
+    assert.equal(claim2.status, 200);
+
+    const failAttempt = await fetch(`${baseUrl}/api/delivery/orders/${codPayload.order.id}/fail`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-driver-token': drvLogin.token },
+      body: JSON.stringify({ reason: 'Gate locked on first ring' }),
+    });
+    assert.equal(failAttempt.status, 200);
+    const failedOrder = (await failAttempt.json()) as { order: { status: string; failureReason: string } };
+    assert.equal(failedOrder.order.status, 'Ready for Delivery');
+    assert.equal(failedOrder.order.failureReason, 'Gate locked on first ring');
+
+    // Re-start assigned failed order & complete cash COD
+    const startRetry = await fetch(`${baseUrl}/api/delivery/orders/${codPayload.order.id}/start`, {
+      method: 'POST',
+      headers: { 'x-driver-token': drvLogin.token },
+    });
+    assert.equal(startRetry.status, 200);
+    const completeCod = await fetch(`${baseUrl}/api/delivery/orders/${codPayload.order.id}/complete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-driver-token': drvLogin.token },
+      body: JSON.stringify({ collectionMethod: 'CASH' }),
+    });
+    assert.equal(completeCod.status, 200);
+
+    // Owner cancels first order and confirms stock was restocked
+    const cancelRes = await fetch(`${baseUrl}/api/orders/${createdOrderData.order.id}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ reason: 'Customer changed plans' }),
+    });
+    assert.equal(cancelRes.status, 200);
+    const cancelData = (await cancelRes.json()) as {
+      order: { status: string; inventoryDeducted: boolean };
+      updatedProducts: Array<{ id: string; stockQty: number }>;
+    };
+    assert.equal(cancelData.order.status, 'Cancelled');
+    assert.equal(cancelData.order.inventoryDeducted, false);
+    const restockedQty = cancelData.updatedProducts.find((p) => p.id === atta.id)!.stockQty;
+    assert.equal(restockedQty, atta.stockQty - 1);
+  } finally {
+    await close();
+  }
+});
+
+test('Server handles guest scheduled Cash on Delivery checkout and malformed API JSON cleanly', async () => {
+  const { baseUrl, service, close } = await startTestServer();
+  try {
+    const prod = SEED_PRODUCTS.find((p) => p.id === 'prod-atta-5kg') || SEED_PRODUCTS[0];
+    const variant = prod.variants[0];
+    const unitPrice = variant?.sellingPrice ?? prod.sellingPrice ?? 100;
+    const initialStock = variant?.stockQty ?? prod.stockQty;
+    const validQty = Math.max(1, Math.ceil(120 / Math.max(1, unitPrice)));
+    const cartItems = [
+      {
+        productId: prod.id,
+        ...(variant ? { variantId: variant.id, variantLabel: variant.label } : {}),
+        quantity: validQty,
+      },
+    ];
+
+    // Choose an open scheduled slot using the shared Kolhapur schedule generator
+    const schedule = generateDeliverySchedulePlan();
+    const targetDay =
+      schedule.days.find((d) => !d.isToday && d.slots.length > 0) ||
+      schedule.days.find((d) => d.slots.length > 0);
+    assert.ok(targetDay, 'Expected an open delivery day');
+    const targetSlot = targetDay.slots[0];
+
+    const validateRes = await fetch(`${baseUrl}/api/orders/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cartItems,
+        pincode: '416012',
+        deliveryDayIso: targetDay.iso,
+        deliverySlotId: targetSlot.id,
+      }),
+    });
+    assert.equal(validateRes.status, 200);
+    const validateBody = (await validateRes.json()) as {
+      valid: boolean;
+      payableTotal: number;
+      deliverySlotLabel: string;
+    };
+    assert.equal(validateBody.valid, true);
+    assert.ok(validateBody.payableTotal > 0);
+    assert.ok(validateBody.deliverySlotLabel.includes(targetSlot.label));
+
+    const orderRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Guest Kolhapur',
+        customerPhone: '9876543210',
+        deliveryAddress: {
+          label: 'Home',
+          fullName: 'Guest Kolhapur',
+          phone: '9876543210',
+          houseFlat: 'Flat 302',
+          street: 'Laxmipuri Lane 2',
+          area: 'Rajarampuri',
+          city: 'Kolhapur',
+          pincode: '416012',
+          instructions: `[Delivery Slot: ${validateBody.deliverySlotLabel}]`,
+        },
+        cartItems,
+        paymentMethod: 'COD',
+        deliveryDayIso: targetDay.iso,
+        deliverySlotId: targetSlot.id,
+        deliverySlotLabel: validateBody.deliverySlotLabel,
+        idempotencyKey: 'guest-cod-slot-1',
+      }),
+    });
+    assert.equal(orderRes.status, 201);
+    const orderData = (await orderRes.json()) as {
+      order: { id: string; paymentMethod: string; paymentStatus: string; deliverySlot?: string; inventoryDeducted: boolean };
+    };
+    assert.equal(orderData.order.paymentMethod, 'COD');
+    assert.equal(orderData.order.paymentStatus, 'cod_pending');
+    assert.equal(orderData.order.deliverySlot, validateBody.deliverySlotLabel);
+    assert.equal(orderData.order.inventoryDeducted, false);
+
+    // Owner accepts the scheduled COD order -> inventory is atomically deducted
+    const acceptRes = await fetch(`${baseUrl}/api/orders/${orderData.order.id}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ nextStatus: 'Order Accepted' }),
+    });
+    assert.equal(acceptRes.status, 200);
+    const updatedProduct = (await service.getPublicCatalogPayload()).products.find((p) => p.id === prod.id);
+    const updatedStock = variant
+      ? updatedProduct?.variants.find((v) => v.id === variant.id)?.stockQty
+      : updatedProduct?.stockQty;
+    assert.equal(updatedStock, initialStock - validQty);
+
+    // Malformed JSON request to /api/* must return JSON 400 rather than HTML or empty response
+    const badJsonRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{"broken":',
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.ok((badJsonRes.headers.get('content-type') || '').includes('application/json'));
+    const badJsonBody = (await badJsonRes.json()) as { error?: string };
+    assert.equal(badJsonBody.error, 'Invalid JSON request payload.');
+  } finally {
+    await close();
+  }
+});
+
+test('Turso pagination, search, overview metrics, customer persistence, staff-role & R2 media upload work end-to-end', async () => {
+  const { baseUrl, close } = await startTestServer();
+  try {
+    // 1. Sync-version polling endpoint must set Cache-Control: no-store
+    const verRes = await fetch(`${baseUrl}/api/sync-version`);
+    assert.equal(verRes.status, 200);
+    assert.equal(verRes.headers.get('cache-control'), 'no-store');
+    const verBody = (await verRes.json()) as { catalogVersion: string; ordersVersion: string };
+    assert.ok(verBody.catalogVersion);
+    assert.ok(verBody.ordersVersion);
+
+    // 2. Paginated /api/products search, sort & filter
+    const page1Res = await fetch(`${baseUrl}/api/products?page=1&limit=5&sort=price_asc`);
+    assert.equal(page1Res.status, 200);
+    const page1 = (await page1Res.json()) as {
+      items: Array<{ id: string; sellingPrice: number }>;
+      total: number;
+      totalPages: number;
+      brands: string[];
+    };
+    assert.equal(page1.items.length, 5);
+    assert.ok(page1.total >= 5);
+    assert.ok(page1.totalPages >= 1);
+    assert.ok(page1.items[0].sellingPrice <= page1.items[4].sellingPrice);
+
+    const searchRes = await fetch(`${baseUrl}/api/products?search=kanda&limit=10`);
+    assert.equal(searchRes.status, 200);
+    const searchData = (await searchRes.json()) as { items: Array<{ name: string }> };
+    assert.ok(searchData.items.length > 0);
+
+    // 3. Staff role resolution endpoint (no Firestore required)
+    const custRoleRes = await fetch(`${baseUrl}/api/auth/staff-role`, {
+      headers: { Authorization: 'Bearer customer-token' },
+    });
+    assert.equal(custRoleRes.status, 200);
+    const custRoleBody = (await custRoleRes.json()) as { staffMember: unknown };
+    assert.equal(custRoleBody.staffMember, null);
+
+    const ownerRoleRes = await fetch(`${baseUrl}/api/auth/staff-role`, {
+      headers: { Authorization: 'Bearer owner-token' },
+    });
+    assert.equal(ownerRoleRes.status, 200);
+    const ownerRoleBody = (await ownerRoleRes.json()) as { staffMember: { role: string } | null };
+    assert.equal(ownerRoleBody.staffMember?.role, 'owner');
+
+    // 4. Customer cart, preferences & addresses persist cleanly across requests in Turso
+    const putCartRes = await fetch(`${baseUrl}/api/customer/cart`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({
+        items: [{ productId: SEED_PRODUCTS[0].id, variantId: 'v-default', quantity: 2 }],
+        couponCode: 'DHAN10',
+      }),
+    });
+    assert.equal(putCartRes.status, 200);
+
+    const getCartRes = await fetch(`${baseUrl}/api/customer/cart`, {
+      headers: { Authorization: 'Bearer customer-token' },
+    });
+    const getCartBody = (await getCartRes.json()) as {
+      items: Array<{ productId: string; quantity: number }>;
+      couponCode: string;
+    };
+    assert.equal(getCartBody.items[0]?.productId, SEED_PRODUCTS[0].id);
+    assert.equal(getCartBody.items[0]?.quantity, 2);
+    assert.equal(getCartBody.couponCode, 'DHAN10');
+
+    const putPrefRes = await fetch(`${baseUrl}/api/customer/preferences`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({ wishlistIds: [SEED_PRODUCTS[0].id], vegOnlyPreference: true }),
+    });
+    assert.equal(putPrefRes.status, 200);
+    const getPrefRes = await fetch(`${baseUrl}/api/customer/preferences`, {
+      headers: { Authorization: 'Bearer customer-token' },
+    });
+    const getPrefBody = (await getPrefRes.json()) as {
+      preferences: { wishlistIds: string[]; vegOnlyPreference: boolean };
+    };
+    assert.deepEqual(getPrefBody.preferences.wishlistIds, [SEED_PRODUCTS[0].id]);
+    assert.equal(getPrefBody.preferences.vegOnlyPreference, true);
+
+    const addAddrRes = await fetch(`${baseUrl}/api/customer/addresses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({
+        label: 'Home',
+        fullName: 'Kolhapur Shopper',
+        phone: '9822001122',
+        houseFlat: '101',
+        street: 'Rajarampuri 3rd Lane',
+        area: 'Rajarampuri',
+        city: 'Kolhapur',
+        pincode: '416012',
+        isDefault: true,
+      }),
+    });
+    assert.equal(addAddrRes.status, 200);
+    const addedAddr = (await addAddrRes.json()) as { address: { id: string } };
+    const listAddrRes = await fetch(`${baseUrl}/api/customer/addresses`, {
+      headers: { Authorization: 'Bearer customer-token' },
+    });
+    const listAddrBody = (await listAddrRes.json()) as { addresses: Array<{ id: string }> };
+    assert.ok(listAddrBody.addresses.some((a) => a.id === addedAddr.address.id));
+
+    // 5. R2 Media Upload RBAC, MIME validation, & round-trip retrieval
+    const sampleWebp = new Uint8Array([82, 73, 70, 70, 24, 0, 0, 0, 87, 69, 66, 80]);
+    const nonStaffForm = new FormData();
+    nonStaffForm.append('file', new Blob([sampleWebp], { type: 'image/webp' }), 'test.webp');
+    const unauthUpload = await fetch(`${baseUrl}/api/admin/media/upload`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer customer-token' },
+      body: nonStaffForm,
+    });
+    assert.equal(unauthUpload.status, 403);
+
+    const badMimeForm = new FormData();
+    badMimeForm.append('file', new Blob(['not an image'], { type: 'text/plain' }), 'bad.txt');
+    const badMimeUpload = await fetch(`${baseUrl}/api/admin/media/upload`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer owner-token' },
+      body: badMimeForm,
+    });
+    assert.equal(badMimeUpload.status, 400);
+
+    const okForm = new FormData();
+    okForm.append('file', new Blob([sampleWebp], { type: 'image/webp' }), 'photo.webp');
+    const okUploadRes = await fetch(`${baseUrl}/api/admin/media/upload?folder=products`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer owner-token' },
+      body: okForm,
+    });
+    assert.equal(okUploadRes.status, 201);
+    const uploadBody = (await okUploadRes.json()) as { ok: boolean; key: string; url: string };
+    assert.equal(uploadBody.ok, true);
+    assert.ok(uploadBody.key.startsWith('products/'));
+
+    const mediaReadRes = await fetch(`${baseUrl}/api/media/${uploadBody.key}`);
+    assert.equal(mediaReadRes.status, 200);
+    assert.equal(mediaReadRes.headers.get('content-type'), 'image/webp');
+    const readBytes = new Uint8Array(await mediaReadRes.arrayBuffer());
+    assert.equal(readBytes.length, sampleWebp.length);
+
+    // 6. Create an order & verify paginated Admin endpoints + SQL overview-metrics
+    const prod = SEED_PRODUCTS[0];
+    const orderCreateRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({
+        customerName: 'Sneha Joshi',
+        customerPhone: '9822001122',
+        deliveryAddress: {
+          label: 'Home',
+          fullName: 'Sneha Joshi',
+          phone: '9822001122',
+          houseFlat: '101',
+          street: 'Rajarampuri 3rd Lane',
+          area: 'Rajarampuri',
+          city: 'Kolhapur',
+          pincode: '416012',
+        },
+        cartItems: [{ productId: prod.id, quantity: Math.max(1, Math.ceil(120 / Math.max(1, prod.sellingPrice))) }],
+        paymentMethod: 'COD',
+        idempotencyKey: 'turso-paginated-test-1',
+      }),
+    });
+    assert.equal(orderCreateRes.status, 201);
+
+    const [custPageRes, custOrdRes, ordPageRes, payPageRes, movPageRes, metricsRes] =
+      await Promise.all([
+        fetch(`${baseUrl}/api/admin/customers?search=Sneha&page=1&limit=10`, {
+          headers: { Authorization: 'Bearer owner-token' },
+        }),
+        fetch(`${baseUrl}/api/admin/customers/9822001122/orders`, {
+          headers: { Authorization: 'Bearer owner-token' },
+        }),
+        fetch(`${baseUrl}/api/admin/orders?search=Sneha&page=1&limit=10`, {
+          headers: { Authorization: 'Bearer owner-token' },
+        }),
+        fetch(`${baseUrl}/api/admin/payments?page=1&limit=10`, {
+          headers: { Authorization: 'Bearer owner-token' },
+        }),
+        fetch(`${baseUrl}/api/admin/movements?page=1&limit=10`, {
+          headers: { Authorization: 'Bearer owner-token' },
+        }),
+        fetch(`${baseUrl}/api/admin/overview-metrics?range=7d`, {
+          headers: { Authorization: 'Bearer owner-token' },
+        }),
+      ]);
+
+    assert.equal(custPageRes.status, 200);
+    const custPage = (await custPageRes.json()) as { items: Array<{ phone: string }>; total: number };
+    assert.ok(custPage.total >= 1);
+    assert.ok(custPage.items.some((c) => c.phone === '9822001122'));
+
+    assert.equal(custOrdRes.status, 200);
+    const custOrds = (await custOrdRes.json()) as { orders: Array<{ customerPhone: string }> };
+    assert.ok(custOrds.orders.length >= 1);
+
+    assert.equal(ordPageRes.status, 200);
+    assert.equal(payPageRes.status, 200);
+    assert.equal(movPageRes.status, 200);
+
+    assert.equal(metricsRes.status, 200);
+    const metricsBody = (await metricsRes.json()) as {
+      kpis: { totalOrders: number; totalCustomers: number; revenue: number };
+      inventoryHealth: { totalActiveSkus: number };
+    };
+    assert.ok(metricsBody.kpis.totalOrders >= 1);
+    assert.ok(metricsBody.kpis.totalCustomers >= 1);
+    assert.ok(metricsBody.kpis.revenue > 0);
+    assert.ok(metricsBody.inventoryHealth.totalActiveSkus > 0);
+
+    // 7. Wrong OTP verification rejected cleanly
+    const otpReqRes = await fetch(`${baseUrl}/api/auth/phone/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9811112222' }),
+    });
+    assert.equal(otpReqRes.status, 200);
+    const wrongOtpRes = await fetch(`${baseUrl}/api/auth/phone/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9811112222', code: '000000' }),
+    });
+    assert.equal(wrongOtpRes.status, 401);
+  } finally {
+    await close();
+  }
+});

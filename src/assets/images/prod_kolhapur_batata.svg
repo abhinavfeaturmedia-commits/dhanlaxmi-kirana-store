@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#f5efe6"/>
+    </radialGradient>
+    <radialGradient id="pot" cx="38%" cy="35%" r="68%">
+      <stop offset="0%" stop-color="#f3d299"/>
+      <stop offset="70%" stop-color="#d4a363"/>
+      <stop offset="100%" stop-color="#b07d44"/>
+    </radialGradient>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#573d1d" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <ellipse cx="160" cy="248" rx="108" ry="18" fill="#d6c4ab" opacity="0.6"/>
+  <!-- Woven Tray Base -->
+  <path d="M54 188 Q160 212 266 188 L244 238 Q160 256 76 238 Z" fill="#c08446" filter="url(#sh)"/>
+  <!-- Fresh Farm-Washed Potatoes -->
+  <g filter="url(#sh)">
+    <ellipse cx="118" cy="166" rx="46" ry="34" transform="rotate(-12 118 166)" fill="url(#pot)"/>
+    <ellipse cx="198" cy="164" rx="48" ry="36" transform="rotate(14 198 164)" fill="url(#pot)"/>
+    <ellipse cx="158" cy="134" rx="44" ry="32" transform="rotate(6 158 134)" fill="url(#pot)"/>
+    <ellipse cx="156" cy="188" rx="45" ry="31" fill="url(#pot)"/>
+    <circle cx="145" cy="128" r="2.5" fill="#926332" opacity="0.5"/>
+    <circle cx="210" cy="158" r="2.5" fill="#926332" opacity="0.5"/>
+    <circle cx="110" cy="168" r="2.5" fill="#926332" opacity="0.5"/>
+  </g>
+</svg>

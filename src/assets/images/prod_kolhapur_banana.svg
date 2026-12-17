@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#fef9c3"/>
+    </radialGradient>
+    <linearGradient id="ban" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="100%" stop-color="#eab308"/>
+    </linearGradient>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#713f12" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <ellipse cx="160" cy="248" rx="96" ry="15" fill="#fde047" opacity="0.45"/>
+  <g filter="url(#sh)">
+    <path d="M120 82 C136 82 146 94 148 108 L130 112 C126 98 118 90 112 88 Z" fill="#a16207"/>
+    <path d="M132 104 C180 120 228 164 236 226 C210 232 162 200 122 124 Z" fill="#ca8a04"/>
+    <path d="M126 106 C168 134 202 184 202 238 C174 238 134 196 108 122 Z" fill="url(#ban)"/>
+    <path d="M120 110 C150 150 166 204 156 244 C128 236 96 184 96 120 Z" fill="#facc15"/>
+    <path d="M136 102 C188 106 244 140 256 196 C230 202 182 174 132 114 Z" fill="#fde047"/>
+  </g>
+</svg>

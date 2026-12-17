@@ -1,0 +1,6 @@
+{
+  "name": "Dhanlaxmi Kirana Store — Hyperlocal Kirana Commerce",
+  "description": "Mobile-first neighbourhood Kirana grocery shopping storefront and full-featured store owner admin dashboard with Firebase Firestore, UPI/COD checkout, and PWA support.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

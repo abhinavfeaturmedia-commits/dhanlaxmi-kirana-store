@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e4f5e7"/>
+    </radialGradient>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#14532d" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <ellipse cx="160" cy="248" rx="92" ry="14" fill="#bbf7d0" opacity="0.6"/>
+  <g filter="url(#sh)">
+    <!-- Fresh Stems -->
+    <path d="M148 242 Q156 196 152 150 M162 242 Q162 192 164 140 M176 242 Q168 196 176 152" stroke="#15803d" stroke-width="6" stroke-linecap="round" fill="none"/>
+    <!-- Jute Twine Tie -->
+    <rect x="142" y="206" width="40" height="12" rx="6" fill="#d97706"/>
+    <!-- Lush Coriander Canopy -->
+    <circle cx="122" cy="144" r="30" fill="#22c55e"/>
+    <circle cx="198" cy="142" r="28" fill="#16a34a"/>
+    <circle cx="160" cy="112" r="36" fill="#16a34a"/>
+    <circle cx="136" cy="118" r="26" fill="#4ade80"/>
+    <circle cx="182" cy="116" r="26" fill="#22c55e"/>
+    <circle cx="160" cy="150" r="32" fill="#4ade80"/>
+    <circle cx="144" cy="142" r="20" fill="#15803d" opacity="0.35"/>
+    <circle cx="176" cy="138" r="18" fill="#15803d" opacity="0.35"/>
+  </g>
+</svg>

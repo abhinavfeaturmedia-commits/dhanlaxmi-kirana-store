@@ -1,0 +1,17 @@
+# Local Cloudflare Worker secrets for `npx vite dev` / `npx wrangler dev`
+# Copy this file to `.dev.vars` (which is gitignored) and fill in your keys.
+
+# Turso Mumbai Database (create via: turso db create dhanlaxmi-kirana --location bom)
+TURSO_DATABASE_URL=""
+TURSO_AUTH_TOKEN=""
+
+# Long random string used to sign customer OTP & delivery driver session cookies
+SESSION_SECRET=""
+
+# Optional Razorpay Live Payment Credentials (when unset, Isolated Demo UPI Mode runs)
+RAZORPAY_KEY_ID=""
+RAZORPAY_KEY_SECRET=""
+RAZORPAY_WEBHOOK_SECRET=""
+
+# Optional SMS provider API key for live +91 OTP delivery
+SMS_API_KEY=""

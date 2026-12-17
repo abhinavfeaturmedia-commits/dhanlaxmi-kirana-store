@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 320" width="320" height="320">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#fef3c7"/>
+    </radialGradient>
+    <linearGradient id="gul" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#b45309"/>
+    </linearGradient>
+    <filter id="sh" x="-15%" y="-15%" width="130%" height="140%">
+      <feDropShadow dx="0" dy="8" stdDeviation="8" flood-color="#78350f" flood-opacity="0.16"/>
+    </filter>
+  </defs>
+  <rect width="320" height="320" fill="url(#bg)"/>
+  <ellipse cx="160" cy="252" rx="108" ry="15" fill="#fde68a" opacity="0.65"/>
+  <!-- Kolhapuri Jaggery Block (Gul) -->
+  <g filter="url(#sh)">
+    <path d="M68 128 L122 104 L172 126 L172 204 L118 228 L68 202 Z" fill="url(#gul)"/>
+    <path d="M68 128 L122 104 L172 126 L118 150 Z" fill="#fbbf24"/>
+    <path d="M118 150 L172 126 L172 204 L118 228 Z" fill="#92400e"/>
+  </g>
+  <!-- White Bowl of Flattened Poha -->
+  <g filter="url(#sh)">
+    <path d="M144 176 L262 176 C256 226 232 246 203 246 C174 246 150 226 144 176 Z" fill="#ffffff" stroke="#e2e8f0" stroke-width="2"/>
+    <ellipse cx="203" cy="176" rx="58" ry="18" fill="#fefce8"/>
+    <ellipse cx="192" cy="172" rx="18" ry="8" fill="#fef9c3"/>
+    <ellipse cx="218" cy="178" rx="16" ry="7" fill="#fef08a"/>
+    <path d="M196 164 Q212 152 220 162 Q206 172 196 164 Z" fill="#16a34a"/>
+  </g>
+</svg>
