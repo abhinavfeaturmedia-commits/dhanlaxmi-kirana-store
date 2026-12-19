@@ -42,6 +42,8 @@ export interface StoredPaymentIntent {
   transactionRef?: string;
   upiUri: string;
   upiAppUris: Record<UpiAppId, string>;
+  ownerUid?: string;
+  orderDraftJson?: string;
   createdAt: string;
 }
 
@@ -147,6 +149,15 @@ export function rowToProduct(r: Row): Product {
   return normalizeProductPricingAndStock(prod);
 }
 
+/**
+ * Removes wholesale cost data (`purchasePrice`) before returning product JSON to public shoppers.
+ */
+export function toPublicProduct(product: Product): Omit<Product, 'purchasePrice'> {
+  const { purchasePrice: _cost, ...publicFields } = product;
+  void _cost;
+  return publicFields;
+}
+
 export function rowToBanner(r: Row): Banner {
   return {
     id: String(r.id),
@@ -217,7 +228,6 @@ export function rowToCustomer(r: Row): CustomerRecord {
     addresses: safeJsonParse<DeliveryAddress[]>(r.addresses_json, []),
     totalOrders: Number(r.total_orders ?? 0),
     totalSpent: Number(r.total_spent ?? 0),
-    walletBalance: Number(r.wallet_balance ?? 0),
     ...(r.last_order_at ? { lastOrderAt: String(r.last_order_at) } : {}),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
@@ -268,9 +278,6 @@ export function rowToOrder(r: Row): Order {
     deliveryFee: Number(r.delivery_fee ?? 0),
     taxTotal: Number(r.tax_total ?? 0),
     ...(r.rider_tip !== null && r.rider_tip !== undefined ? { riderTip: Number(r.rider_tip) } : {}),
-    ...(r.wallet_used !== null && r.wallet_used !== undefined
-      ? { walletUsed: Number(r.wallet_used) }
-      : {}),
     ...(r.refunded_amount !== null && r.refunded_amount !== undefined
       ? { refundedAmount: Number(r.refunded_amount) }
       : {}),
@@ -401,6 +408,8 @@ export function rowToPaymentIntent(r: Row): StoredPaymentIntent {
       bhim: String(r.upi_uri),
       any: String(r.upi_uri),
     }),
+    ...(r.owner_uid ? { ownerUid: String(r.owner_uid) } : {}),
+    ...(r.order_draft_json ? { orderDraftJson: String(r.order_draft_json) } : {}),
     createdAt: String(r.created_at),
   };
 }

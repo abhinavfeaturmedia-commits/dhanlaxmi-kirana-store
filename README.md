@@ -15,6 +15,6 @@ View your app in AI Studio: https://ai.studio/apps/9347ef9c-5dce-4359-b285-6735a
 
 1. Install dependencies:
    `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
+2. Configure your Turso SQL, Firebase Auth, and optional Razorpay variables using [.env.example](.env.example)
 3. Run the app:
    `npm run dev`

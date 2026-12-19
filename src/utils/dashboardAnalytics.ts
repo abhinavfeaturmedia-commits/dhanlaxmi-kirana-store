@@ -268,22 +268,26 @@ function parseRangeBounds(
 function getOrderNetRevenue(order: Order): number {
   if (order.status === 'Cancelled' || order.paymentStatus === 'refunded') return 0;
   const refunded = Math.max(0, Number(order.refundedAmount) || 0);
-  return roundMoney(Math.max(0, order.grandTotal - refunded));
+  const storeTotal = Math.max(0, order.grandTotal - (Number(order.riderTip) || 0));
+  return roundMoney(Math.max(0, storeTotal - refunded));
 }
 
 function estimateOrderProfit(order: Order, productMap: Map<string, Product>): number {
   const netRev = getOrderNetRevenue(order);
-  if (netRev <= 0 || order.grandTotal <= 0) return 0;
+  const storeTotal = Math.max(0, order.grandTotal - (Number(order.riderTip) || 0));
+  if (netRev <= 0 || storeTotal <= 0) return 0;
   let cogs = 0;
   for (const item of order.itemsSnapshot) {
     const prod = productMap.get(item.productId);
     const estimatedUnitCost =
-      prod && prod.sellingPrice > 0
-        ? (item.unitPrice / prod.sellingPrice) * prod.purchasePrice
-        : item.unitPrice * 0.78;
+      typeof item.unitCost === 'number' && Number.isFinite(item.unitCost)
+        ? item.unitCost
+        : prod && prod.sellingPrice > 0
+          ? (item.unitPrice / prod.sellingPrice) * prod.purchasePrice
+          : item.unitPrice * 0.78;
     cogs += estimatedUnitCost * item.quantity;
   }
-  const netRatio = Math.min(1, netRev / order.grandTotal);
+  const netRatio = Math.min(1, netRev / storeTotal);
   const merchandiseRevenue = Math.max(0, (order.subtotal - order.discountTotal) * netRatio);
   return roundMoney(Math.max(0, merchandiseRevenue - cogs * netRatio));
 }
@@ -298,7 +302,7 @@ function buildTrendSeries(
   // Hourly 3-hour slot breakdown when looking at a single day (Today or Yesterday)
   if (range === 'today' || range === 'yesterday') {
     const slots = [
-      { startHr: 0, endHr: 8, label: '6–9 AM', shortLabel: '6–9a' },
+      { startHr: 0, endHr: 8, label: '12–9 AM', shortLabel: '12–9a' },
       { startHr: 9, endHr: 11, label: '9–12 PM', shortLabel: '9–12p' },
       { startHr: 12, endHr: 14, label: '12–3 PM', shortLabel: '12–3p' },
       { startHr: 15, endHr: 17, label: '3–6 PM', shortLabel: '3–6p' },
@@ -609,9 +613,11 @@ export function computeDashboardAnalytics(input: DashboardAnalyticsInput): Dashb
       const catName = categoryMap.get(catId)?.name || 'General Groceries';
       const netLineRev = roundMoney(item.lineTotal * orderDiscountRatio);
       const unitCost =
-        prod && prod.sellingPrice > 0
-          ? (item.unitPrice / prod.sellingPrice) * prod.purchasePrice
-          : item.unitPrice * 0.78;
+        typeof item.unitCost === 'number' && Number.isFinite(item.unitCost)
+          ? item.unitCost
+          : prod && prod.sellingPrice > 0
+            ? (item.unitPrice / prod.sellingPrice) * prod.purchasePrice
+            : item.unitPrice * 0.78;
       const lineProfit = roundMoney(Math.max(0, netLineRev - unitCost * item.quantity));
 
       const existingCat = catAccum.get(catId) || {

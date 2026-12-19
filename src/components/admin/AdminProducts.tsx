@@ -125,7 +125,6 @@ export const AdminProducts: React.FC = () => {
     showArchived,
     page,
     syncVersions.catalogVersion,
-    products,
   ]);
 
   useEffect(() => {
@@ -605,18 +604,22 @@ export const AdminProducts: React.FC = () => {
                           : prev
                       )
                     }
+                    disabled={editing.variants.length > 1}
                     ariaLabel="Base unit"
                     className="w-full"
                     options={UNIT_PRESETS.map((u) => ({ value: u, label: u }))}
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">MRP (₹) *</label>
+                  <label className="block font-semibold text-neutral-700 mb-1.5">
+                    MRP (₹) *{editing.variants.length > 1 ? ' (per pack below)' : ''}
+                  </label>
                   <input
                     type="number"
                     min={0}
                     step="0.5"
                     required
+                    disabled={editing.variants.length > 1}
                     value={editing.mrp}
                     onChange={(e) => {
                       const mrpVal = Number(e.target.value);
@@ -633,7 +636,7 @@ export const AdminProducts: React.FC = () => {
                           : prev
                       );
                     }}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
+                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>
@@ -648,13 +651,16 @@ export const AdminProducts: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Selling (₹) *</label>
+                  <label className="block font-semibold text-neutral-700 mb-1.5">
+                    Selling (₹) *{editing.variants.length > 1 ? ' (per pack below)' : ''}
+                  </label>
                   <input
                     type="number"
                     min={0}
                     max={editing.mrp}
                     step="0.5"
                     required
+                    disabled={editing.variants.length > 1}
                     value={editing.sellingPrice}
                     onChange={(e) => {
                       const spVal = Number(e.target.value);
@@ -671,17 +677,26 @@ export const AdminProducts: React.FC = () => {
                           : prev
                       );
                     }}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
+                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
               </div>
 
+              {editing.variants.length > 1 && (
+                <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                  This product has {editing.variants.length} pack sizes. Edit Unit, MRP, Selling Price, and Stock directly inside each pack row below so changes are never overwritten.
+                </p>
+              )}
+
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Stock Qty</label>
+                  <label className="block font-semibold text-neutral-700 mb-1.5">
+                    Stock Qty{editing.variants.length > 1 ? ' (edit below)' : ''}
+                  </label>
                   <input
                     type="number"
                     min={0}
+                    disabled={editing.variants.length > 1}
                     value={editing.stockQty}
                     onChange={(e) => {
                       const qtyVal = Math.max(0, Number(e.target.value));
@@ -698,7 +713,7 @@ export const AdminProducts: React.FC = () => {
                           : prev
                       );
                     }}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
+                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
                   />
                 </div>
                 <div>

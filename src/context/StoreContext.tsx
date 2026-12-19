@@ -62,7 +62,6 @@ import type {
 } from '../types/commerce';
 import type { DashboardAnalyticsResult, DashboardDateRange } from '../utils/dashboardAnalytics';
 import {
-  mergeStaffWithSeed,
   normalizeIndianPhone,
   type DriverOrderView,
 } from '../utils/deliveryAuth';
@@ -81,26 +80,13 @@ const STORAGE_KEYS = {
   vegOnly: 'dhanlaxmi_kirana_veg_only_v1',
   appearance: 'dhanlaxmi_kirana_appearance_v1',
   bookmarkedRecipes: 'dhanlaxmi_kirana_recipes_v1',
-  phoneSession: 'dhanlaxmi_kirana_phone_session_v1',
-  customerToken: 'dhanlaxmi_kirana_customer_token_v1',
   deliveryDriverSession: 'dhanlaxmi_kirana_delivery_session_v1',
   driverToken: 'dhanlaxmi_kirana_driver_token_v1',
 } as const;
 
-const LEGACY_STORAGE_KEYS: Record<string, string> = {
-  [STORAGE_KEYS.cart]: 'taaza_mart_cart_v1',
-  [STORAGE_KEYS.coupon]: 'taaza_mart_coupon_v1',
-  [STORAGE_KEYS.addresses]: 'taaza_mart_addresses_v1',
-  [STORAGE_KEYS.recentSearches]: 'taaza_mart_recent_searches_v1',
-  [STORAGE_KEYS.selectedPincode]: 'taaza_mart_pincode_v1',
-  [STORAGE_KEYS.orders]: 'taaza_mart_orders_v1',
-};
-
 function readStorage<T>(key: string, fallback: T): T {
   try {
-    const raw =
-      window.localStorage.getItem(key) ??
-      (LEGACY_STORAGE_KEYS[key] ? window.localStorage.getItem(LEGACY_STORAGE_KEYS[key]) : null);
+    const raw = window.localStorage.getItem(key);
     if (!raw) return fallback;
     return JSON.parse(raw) as T;
   } catch {
@@ -205,16 +191,13 @@ interface StoreContextValue {
   user: User | null;
   authReady: boolean;
   firebaseSynced: boolean;
-  isSyncingFirestore: boolean;
   paymentHealth: PaymentGatewayHealth;
   activeStaffRole: StaffRole | null;
   isVerifiedOwner: boolean;
-  customerToken: string | null;
   driverToken: string | null;
   setPreviewStaffRole: (role: StaffRole) => void;
-  signInWithGoogle: () => Promise<void>;
+  signInWithGoogle: () => Promise<boolean>;
   signOutUser: () => Promise<void>;
-  syncCatalogToFirestore: () => Promise<{ syncedCount: number }>;
 
   // Storefront data
   categories: Category[];
@@ -292,9 +275,7 @@ interface StoreContextValue {
   vegOnlyPreference: boolean;
   appearanceMode: 'light' | 'dark';
   bookmarkedRecipeIds: string[];
-  walletBalance: number;
   totalLifetimeSavings: number;
-  customerPhoneSession: { phone: string; name?: string } | null;
   deliveryDriverSession: DeliveryDriverSession | null;
   cartSummary: CartCalculationResult;
   setSelectedPincode: (pincode: string) => void;
@@ -310,19 +291,6 @@ interface StoreContextValue {
   setVegOnlyPreference: (vegOnly: boolean) => void;
   setAppearanceMode: (mode: 'light' | 'dark') => void;
   toggleBookmarkRecipe: (recipeId: string) => void;
-  requestCustomerPhoneOtp: (phone: string) => Promise<{
-    ok: boolean;
-    error?: string;
-    previewOtp?: string;
-    expiresInSeconds?: number;
-  }>;
-  verifyCustomerPhoneOtp: (
-    phone: string,
-    code: string,
-    name?: string
-  ) => Promise<{ ok: boolean; error?: string }>;
-  signInWithPhone: (phone: string, name?: string) => void;
-  signOutCustomerSession: () => Promise<void>;
   deliverySignInWithPin: (
     phone: string,
     pin: string
@@ -354,7 +322,6 @@ interface StoreContextValue {
     deliveryDayIso?: string;
     deliverySlotId?: string;
     deliverySlotLabel?: string;
-    walletUseRequested?: boolean;
     saveAddressForFuture?: boolean;
   }) => Promise<Order>;
   cancelCustomerOrder: (orderId: string) => Promise<void>;
@@ -396,7 +363,7 @@ interface StoreContextValue {
     orderId: string,
     amount: number,
     reason: string,
-    options?: { cancelAndRestock?: boolean; creditToWallet?: boolean }
+    options?: { cancelAndRestock?: boolean }
   ) => Promise<RefundRecord>;
   togglePaymentReconciled: (paymentId: string) => Promise<void>;
   upsertDeliveryZone: (zone: DeliveryZone) => Promise<void>;
@@ -418,7 +385,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [firebaseSynced, setFirebaseSynced] = useState(false);
-  const [isSyncingFirestore, setIsSyncingFirestore] = useState(false);
   const [previewStaffRole, setPreviewStaffRole] = useState<StaffRole>('owner');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -465,15 +431,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     sanitizeStoredAddresses(readStorage<SavedAddress[]>(STORAGE_KEYS.addresses, []))
   );
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.recentSearches, ['Milk', 'Atta', 'Kolhapuri Gul', 'Paneer'])
+    readStorage<string[]>(STORAGE_KEYS.recentSearches, [])
   );
   const [wishlistIds, setWishlistIds] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.wishlist, [
-      'prod-kolhapuri-gul',
-      'prod-paneer-200g',
-      'prod-almonds-250g',
-      'prod-kanda-lasun-masala',
-    ])
+    readStorage<string[]>(STORAGE_KEYS.wishlist, [])
   );
   const [notifyOutOfStockIds, setNotifyOutOfStockIds] = useState<string[]>(() =>
     readStorage<string[]>(STORAGE_KEYS.notifyOutOfStock, [])
@@ -485,16 +446,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     readStorage<'light' | 'dark'>(STORAGE_KEYS.appearance, 'light')
   );
   const [bookmarkedRecipeIds, setBookmarkedRecipeIds] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.bookmarkedRecipes, ['rec-kolhapuri-misal', 'rec-kanda-pohe'])
-  );
-  const [walletBalance, setWalletBalance] = useState<number>(0);
-
-  const [customerPhoneSession, setCustomerPhoneSession] = useState<{
-    phone: string;
-    name?: string;
-  } | null>(() => readStorage<{ phone: string; name?: string } | null>(STORAGE_KEYS.phoneSession, null));
-  const [customerToken, setCustomerToken] = useState<string | null>(() =>
-    readStorage<string | null>(STORAGE_KEYS.customerToken, null)
+    readStorage<string[]>(STORAGE_KEYS.bookmarkedRecipes, [])
   );
   const [storedDeliverySession, setStoredDeliverySession] =
     useState<DeliveryDriverSession | null>(() =>
@@ -557,8 +509,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     () => writeStorage(STORAGE_KEYS.bookmarkedRecipes, bookmarkedRecipeIds),
     [bookmarkedRecipeIds]
   );
-  useEffect(() => writeStorage(STORAGE_KEYS.phoneSession, customerPhoneSession), [customerPhoneSession]);
-  useEffect(() => writeStorage(STORAGE_KEYS.customerToken, customerToken), [customerToken]);
   useEffect(
     () => writeStorage(STORAGE_KEYS.deliveryDriverSession, storedDeliverySession),
     [storedDeliverySession]
@@ -615,10 +565,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         // Ignore token refresh errors offline
       }
     }
-    if (customerToken) headers['X-Customer-Token'] = customerToken;
     if (driverToken) headers['X-Driver-Token'] = driverToken;
     return headers;
-  }, [user, customerToken, driverToken]);
+  }, [user, driverToken]);
 
   // Load public catalog from Cloudflare Worker + Turso SQL backend
   const fetchServerCatalog = useCallback(async () => {
@@ -758,9 +707,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   // Role-scoped data loaders powered purely by Turso SQL + Cloudflare Worker API
   const refreshServerScopedData = useCallback(async () => {
     const headers = await buildAuthHeaders();
-    const isCustomerAuthed = Boolean(
-      (user && user.emailVerified) || (customerPhoneSession && customerToken)
-    );
+    const isCustomerAuthed = Boolean(user && user.emailVerified);
 
     try {
       const loaders: Array<Promise<void>> = [];
@@ -817,17 +764,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       } else if (isCustomerAuthed) {
         loaders.push(
           fetch('/api/customer/orders', { headers, credentials: 'same-origin' })
-            .then((res) =>
-              tryReadOptionalJson<{ orders?: Order[]; walletBalance?: number }>(res)
-            )
+            .then((res) => tryReadOptionalJson<{ orders?: Order[] }>(res))
             .then((data) => {
               if (data?.orders) {
                 setOrders((prev) =>
                   mergeOrderArrays(prev.filter((o) => !SEED_ORDER_IDS.has(o.id)), data.orders!)
                 );
-              }
-              if (typeof data?.walletBalance === 'number') {
-                setWalletBalance(data.walletBalance);
               }
             })
         );
@@ -857,7 +799,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
                   vegOnlyPreference?: boolean;
                   bookmarkedRecipeIds?: string[];
                   notifyOutOfStockIds?: string[];
-                  walletBalance?: number;
                 };
               }>(res)
             )
@@ -873,9 +814,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               }
               if (Array.isArray(p.notifyOutOfStockIds)) {
                 setNotifyOutOfStockIds(p.notifyOutOfStockIds);
-              }
-              if (typeof p.walletBalance === 'number') {
-                setWalletBalance((prev) => Math.max(prev, p.walletBalance || 0));
               }
             })
         );
@@ -903,8 +841,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     deliveryDriverSession,
     driverToken,
     user,
-    customerPhoneSession,
-    customerToken,
   ]);
 
   useEffect(() => {
@@ -925,7 +861,11 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       .then((res) => tryReadOptionalJson<{ staffMember?: StaffMember | null }>(res))
       .then((data) => {
         if (!active || !data?.staffMember) return;
-        setStaff((prev) => mergeStaffWithSeed([data.staffMember!], prev));
+        const member = data.staffMember;
+        setStaff((prev) => {
+          const exists = prev.some((s) => s.id === member.id);
+          return exists ? prev.map((s) => (s.id === member.id ? member : s)) : [...prev, member];
+        });
       })
       .catch(() => {});
     return () => {
@@ -1044,9 +984,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       bookmarkedRecipeIds?: string[];
       notifyOutOfStockIds?: string[];
     }) => {
-      const isAuthed = Boolean(
-        (user && user.emailVerified) || (customerPhoneSession && customerToken)
-      );
+      const isAuthed = Boolean(user && user.emailVerified);
       if (!isAuthed) return;
       void buildAuthHeaders().then((headers) =>
         fetch('/api/customer/preferences', {
@@ -1057,7 +995,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }).catch((err) => console.warn('Preference sync notice:', err))
       );
     },
-    [user, customerPhoneSession, customerToken, buildAuthHeaders]
+    [user, buildAuthHeaders]
   );
 
   const pushStateToServer = useCallback(
@@ -1087,15 +1025,18 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [canWriteCloudAsStaff, buildAuthHeaders]
   );
 
-  const signInWithGoogle = useCallback(async () => {
+  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
     try {
       const res = await signInWithPopup(auth, googleProvider);
       if (res.user) {
         showToast(`Signed in as ${res.user.displayName || res.user.email}`);
+        return true;
       }
+      return false;
     } catch (err) {
       console.error('Google Sign-In failed:', err);
       showToast('Sign-in was cancelled or blocked by popup settings.');
+      return false;
     }
   }, [showToast]);
 
@@ -1110,68 +1051,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setAuditLogs([]);
     showToast('Signed out successfully');
   }, [showToast]);
-
-  // Sync full catalog & configuration snapshot cleanly into Turso SQL backend
-  const syncCatalogToFirestore = useCallback(async () => {
-    if (!canWriteCloudAsStaff) {
-      showToast('Sign in with your verified Store Staff Google account to sync Cloud Database.');
-      return { syncedCount: 0 };
-    }
-    setIsSyncingFirestore(true);
-    let syncedCount = 0;
-    try {
-      await pushStateToServer({
-        storeSettings,
-        categories,
-        products,
-        banners,
-        coupons,
-        deliveryZones,
-        ...(isVerifiedOwner ? { staff } : {}),
-      });
-      syncedCount =
-        1 +
-        categories.length +
-        products.length +
-        banners.length +
-        coupons.length +
-        deliveryZones.length +
-        (isVerifiedOwner ? staff.length : 0);
-
-      setFirebaseSynced(true);
-      await fetchServerCatalog();
-      await refreshServerScopedData();
-      await appendAuditLog(
-        'CATALOG_SYNCED',
-        'products',
-        'bulk-sync',
-        `Synced ${syncedCount} store records to Cloud Turso DB`
-      );
-      showToast(`Synced ${syncedCount} records to Cloud Database.`);
-      return { syncedCount };
-    } catch (err) {
-      console.error('Catalog cloud sync failed:', err);
-      showToast('Cloud database sync partially failed or offline. Local state saved.');
-      return { syncedCount };
-    } finally {
-      setIsSyncingFirestore(false);
-    }
-  }, [
-    canWriteCloudAsStaff,
-    isVerifiedOwner,
-    storeSettings,
-    categories,
-    products,
-    banners,
-    coupons,
-    deliveryZones,
-    staff,
-    pushStateToServer,
-    fetchServerCatalog,
-    refreshServerScopedData,
-    appendAuditLog,
-    showToast,
-  ]);
 
   const cartSummary = useMemo(
     () =>
@@ -1189,9 +1068,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const syncCartDoc = useCallback(
     (nextItems: CartItem[], nextCoupon: string) => {
-      const isAuthed = Boolean(
-        (user && user.emailVerified) || (customerPhoneSession && customerToken)
-      );
+      const isAuthed = Boolean(user && user.emailVerified);
       if (!isAuthed) return;
       void buildAuthHeaders().then((headers) =>
         fetch('/api/customer/cart', {
@@ -1204,7 +1081,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         })
       );
     },
-    [user, customerPhoneSession, customerToken, buildAuthHeaders]
+    [user, buildAuthHeaders]
   );
 
   const addToCart = useCallback(
@@ -1438,82 +1315,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [products, vegOnlyPreference, addToCart, showToast]
   );
 
-  const requestCustomerPhoneOtp = useCallback(async (phone: string) => {
-    try {
-      const res = await fetch('/api/auth/phone/request-otp', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ phone }),
-      });
-      const data = await parseApiJsonResponse<{
-        sent?: boolean;
-        previewOtp?: string;
-        expiresInSeconds?: number;
-      }>(res, 'Could not send OTP.');
-      if (!res.ok || !data.sent) {
-        return { ok: false, error: data.error || 'Could not send OTP.' };
-      }
-      return {
-        ok: true,
-        previewOtp: data.previewOtp,
-        expiresInSeconds: data.expiresInSeconds,
-      };
-    } catch {
-      return { ok: false, error: 'Unable to reach verification server.' };
-    }
-  }, []);
-
-  const verifyCustomerPhoneOtp = useCallback(
-    async (phone: string, code: string, name?: string) => {
-      try {
-        const res = await fetch('/api/auth/phone/verify-otp', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'same-origin',
-          body: JSON.stringify({ phone, code, name }),
-        });
-        const data = await parseApiJsonResponse<{
-          verified?: boolean;
-          phone?: string;
-          name?: string;
-          token?: string;
-        }>(res, 'Unable to verify OTP right now.');
-        if (!res.ok || !data.verified || !data.phone) {
-          return { ok: false, error: data.error || 'Invalid OTP code.' };
-        }
-        setCustomerPhoneSession({ phone: data.phone, name: data.name });
-        setCustomerToken(data.token || null);
-        showToast(`Verified +91 ${data.phone}`);
-        return { ok: true };
-      } catch {
-        return { ok: false, error: 'Unable to verify OTP right now.' };
-      }
-    },
-    [showToast]
-  );
-
-  // Kept only for internal compatibility; never skips OTP UI in PhoneLoginDialog
-  const signInWithPhone = useCallback(
-    (phone: string, name?: string) => {
-      const clean = phone.replace(/\D/g, '').slice(-10);
-      if (!clean) return;
-      setCustomerPhoneSession({ phone: clean, name: name?.trim() || undefined });
-      showToast(`Signed in with +91 ${clean}`);
-    },
-    [showToast]
-  );
-
-  const signOutCustomerSession = useCallback(async () => {
-    setCustomerPhoneSession(null);
-    setCustomerToken(null);
-    setWalletBalance(0);
-    void fetch('/api/auth/phone/logout', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
-    if (user) {
-      await signOut(auth);
-    }
-    showToast('Logged out successfully');
-  }, [user, showToast]);
-
   const deliverySignInWithPin = useCallback(
     async (
       phone: string,
@@ -1651,14 +1452,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         city: address.city?.trim() || 'Kolhapur',
         phone: cleanedAddrPhone,
         id: address.id || makeId('addr'),
-        userId: user?.uid || (customerPhoneSession?.phone ? `cust-${customerPhoneSession.phone}` : 'guest'),
+        userId: user?.uid || 'guest',
         createdAt: now,
         updatedAt: now,
       };
       setSavedAddresses((prev) => [localRecord, ...prev.filter((a) => a.id !== localRecord.id)]);
-      const isAuthed = Boolean(
-        (user && user.emailVerified) || (customerPhoneSession && customerToken)
-      );
+      const isAuthed = Boolean(user && user.emailVerified);
       if (isAuthed) {
         try {
           const headers = await buildAuthHeaders();
@@ -1684,15 +1483,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       showToast('Delivery address saved.');
       return localRecord;
     },
-    [user, customerPhoneSession, customerToken, buildAuthHeaders, showToast]
+    [user, buildAuthHeaders, showToast]
   );
 
   const deleteAddress = useCallback(
     async (addressId: string) => {
       setSavedAddresses((prev) => prev.filter((a) => a.id !== addressId));
-      const isAuthed = Boolean(
-        (user && user.emailVerified) || (customerPhoneSession && customerToken)
-      );
+      const isAuthed = Boolean(user && user.emailVerified);
       if (isAuthed) {
         try {
           const headers = await buildAuthHeaders();
@@ -1706,7 +1503,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
     },
-    [user, customerPhoneSession, customerToken, buildAuthHeaders]
+    [user, buildAuthHeaders]
   );
 
   const placeOrder = useCallback(
@@ -1725,7 +1522,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       deliveryDayIso?: string;
       deliverySlotId?: string;
       deliverySlotLabel?: string;
-      walletUseRequested?: boolean;
       saveAddressForFuture?: boolean;
     }): Promise<Order> => {
       const headers = await buildAuthHeaders();
@@ -1753,7 +1549,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           deliveryDayIso: params.deliveryDayIso,
           deliverySlotId: params.deliverySlotId,
           deliverySlotLabel: params.deliverySlotLabel,
-          walletUseRequested: Boolean(params.walletUseRequested),
         }),
       });
 
@@ -1761,7 +1556,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         order?: Order;
         payment?: PaymentRecord;
         updatedProducts?: Product[];
-        walletBalance?: number;
       }>(res, 'Could not place your order.');
       if (!res.ok || !data.order) {
         throw new Error(data.error || 'Server could not place your order. Please try again.');
@@ -1775,9 +1569,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (data.updatedProducts?.length) {
         const map = new Map(data.updatedProducts.map((p) => [p.id, p]));
         setProducts((prev) => prev.map((p) => map.get(p.id) || p));
-      }
-      if (typeof data.walletBalance === 'number') {
-        setWalletBalance(data.walletBalance);
       }
 
       if (params.saveAddressForFuture) {
@@ -1793,8 +1584,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const cancelCustomerOrder = useCallback(
     async (orderId: string) => {
       const target = orders.find((o) => o.id === orderId);
-      if (!target || target.status !== 'Order Placed') {
-        showToast('Only newly placed orders can be cancelled by customers.');
+      const cancellableStatuses: OrderStatus[] = ['Order Placed', 'Order Accepted', 'Processing'];
+      if (!target || !cancellableStatuses.includes(target.status)) {
+        showToast('Orders cannot be cancelled once packed for delivery.');
         return;
       }
       try {
@@ -1808,17 +1600,29 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         const data = await parseApiJsonResponse<{
           order?: Order;
           updatedProducts?: Product[];
+          refund?: RefundRecord;
         }>(res, 'Unable to cancel order.');
         if (!res.ok || !data.order) {
           showToast(data.error || 'Unable to cancel order.');
           return;
         }
         setOrders((prev) => mergeOrderArrays(prev, [data.order!]));
+        if (data.refund) {
+          setRefunds((prev) => [data.refund!, ...prev]);
+        }
         if (data.updatedProducts?.length) {
           const map = new Map(data.updatedProducts.map((p) => [p.id, p]));
           setProducts((prev) => prev.map((p) => map.get(p.id) || p));
         }
-        showToast(`Order ${target.orderNumber} cancelled${target.inventoryDeducted ? ' & stock restored' : ''}.`);
+        const refundNote =
+          data.order.paymentStatus === 'refunded'
+            ? ' & bank refund initiated'
+            : data.order.paymentStatus === 'refund_pending'
+              ? ' — bank refund marked pending'
+              : '';
+        showToast(
+          `Order ${target.orderNumber} cancelled${target.inventoryDeducted ? ', stock restored' : ''}${refundNote}.`
+        );
       } catch {
         showToast('Could not reach server to cancel order.');
       }
@@ -2088,22 +1892,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const deleteCategory = useCallback(
     async (categoryId: string) => {
+      const prevCats = categories;
       const linkedCount = products.filter((p) => p.categoryId === categoryId && !p.archived).length;
-      const fallbackCat = categories.find((c) => c.id !== categoryId && c.active);
-      const nextCats = categories.filter((c) => c.id !== categoryId);
-      if (linkedCount > 0 && fallbackCat) {
-        setProducts((prev) =>
-          prev.map((p) => (p.categoryId === categoryId ? { ...p, categoryId: fallbackCat.id } : p))
-        );
+      if (linkedCount > 0) {
+        showToast(`Cannot delete category: ${linkedCount} active product(s) still belong to it.`);
+        return;
       }
-      setCategories(nextCats);
+      setCategories(categories.filter((c) => c.id !== categoryId));
       if (canWriteCloudAsStaff) {
-        const headers = await buildAuthHeaders();
-        await fetch(`/api/admin/categories/${encodeURIComponent(categoryId)}`, {
-          method: 'DELETE',
-          headers,
-          credentials: 'same-origin',
-        }).catch(() => {});
+        try {
+          const headers = await buildAuthHeaders();
+          const res = await fetch(`/api/admin/categories/${encodeURIComponent(categoryId)}`, {
+            method: 'DELETE',
+            headers,
+            credentials: 'same-origin',
+          });
+          if (!res.ok) {
+            setCategories(prevCats);
+            const errBody = await tryReadOptionalJson<{ error?: string }>(res);
+            showToast(errBody?.error || 'Server refused to delete category.');
+            return;
+          }
+        } catch {
+          setCategories(prevCats);
+          showToast('Could not reach server to delete category.');
+          return;
+        }
       }
       await appendAuditLog(
         'CATEGORY_DELETED',
@@ -2111,11 +1925,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         categoryId,
         `Deleted category ${categoryId}`
       );
-      showToast(
-        linkedCount > 0 && fallbackCat
-          ? `Category removed (${linkedCount} product(s) moved to ${fallbackCat.name}).`
-          : 'Category deleted.'
-      );
+      showToast('Category deleted.');
     },
     [categories, products, canWriteCloudAsStaff, buildAuthHeaders, appendAuditLog, showToast]
   );
@@ -2426,7 +2236,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       orderId: string,
       amount: number,
       reason: string,
-      options?: { cancelAndRestock?: boolean; creditToWallet?: boolean }
+      options?: { cancelAndRestock?: boolean }
     ): Promise<RefundRecord> => {
       const headers = await buildAuthHeaders();
       const res = await fetch('/api/payments/refund', {
@@ -2438,7 +2248,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           amount,
           reason,
           cancelAndRestock: Boolean(options?.cancelAndRestock),
-          creditToWallet: Boolean(options?.creditToWallet),
         }),
       });
       const data = await parseApiJsonResponse<{
@@ -2528,22 +2337,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const deleteDeliveryZone = useCallback(
     async (zoneId: string) => {
+      const prevZones = deliveryZones;
       setDeliveryZones((prev) => prev.filter((z) => z.id !== zoneId));
       if (canWriteCloudAsStaff) {
-        const headers = await buildAuthHeaders();
-        await fetch(`/api/admin/zones/${encodeURIComponent(zoneId)}`, {
-          method: 'DELETE',
-          headers,
-          credentials: 'same-origin',
-        }).catch(() => {});
+        try {
+          const headers = await buildAuthHeaders();
+          const res = await fetch(`/api/admin/zones/${encodeURIComponent(zoneId)}`, {
+            method: 'DELETE',
+            headers,
+            credentials: 'same-origin',
+          });
+          if (!res.ok) {
+            setDeliveryZones(prevZones);
+            showToast('Failed to delete delivery zone on server.');
+            return;
+          }
+        } catch {
+          setDeliveryZones(prevZones);
+          showToast('Could not reach server to delete delivery zone.');
+          return;
+        }
       }
       showToast('Delivery zone removed.');
     },
-    [canWriteCloudAsStaff, buildAuthHeaders, showToast]
+    [deliveryZones, canWriteCloudAsStaff, buildAuthHeaders, showToast]
   );
 
   const upsertCoupon = useCallback(
     async (coupon: Coupon) => {
+      const prevCoupons = coupons;
       const clean: Coupon = {
         ...coupon,
         id: coupon.id || makeId('cpn'),
@@ -2556,13 +2378,25 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         : [clean, ...coupons];
       setCoupons(nextCoupons);
       if (canWriteCloudAsStaff) {
-        const headers = await buildAuthHeaders();
-        await fetch('/api/admin/coupons', {
-          method: 'POST',
-          headers,
-          credentials: 'same-origin',
-          body: JSON.stringify(clean),
-        }).catch(() => {});
+        try {
+          const headers = await buildAuthHeaders();
+          const res = await fetch('/api/admin/coupons', {
+            method: 'POST',
+            headers,
+            credentials: 'same-origin',
+            body: JSON.stringify(clean),
+          });
+          if (!res.ok) {
+            setCoupons(prevCoupons);
+            const errBody = await tryReadOptionalJson<{ error?: string }>(res);
+            showToast(errBody?.error || 'Failed to save coupon on server.');
+            return;
+          }
+        } catch {
+          setCoupons(prevCoupons);
+          showToast('Could not reach server to save coupon.');
+          return;
+        }
       }
       await appendAuditLog('COUPON_SAVED', 'coupons', clean.id, `Saved coupon ${clean.code}`);
       showToast(`Coupon ${clean.code} saved.`);
@@ -2572,22 +2406,35 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const deleteCoupon = useCallback(
     async (couponId: string) => {
+      const prevCoupons = coupons;
       setCoupons((prev) => prev.filter((c) => c.id !== couponId));
       if (canWriteCloudAsStaff) {
-        const headers = await buildAuthHeaders();
-        await fetch(`/api/admin/coupons/${encodeURIComponent(couponId)}`, {
-          method: 'DELETE',
-          headers,
-          credentials: 'same-origin',
-        }).catch(() => {});
+        try {
+          const headers = await buildAuthHeaders();
+          const res = await fetch(`/api/admin/coupons/${encodeURIComponent(couponId)}`, {
+            method: 'DELETE',
+            headers,
+            credentials: 'same-origin',
+          });
+          if (!res.ok) {
+            setCoupons(prevCoupons);
+            showToast('Failed to delete coupon on server.');
+            return;
+          }
+        } catch {
+          setCoupons(prevCoupons);
+          showToast('Could not reach server to delete coupon.');
+          return;
+        }
       }
       showToast('Coupon removed.');
     },
-    [canWriteCloudAsStaff, buildAuthHeaders, showToast]
+    [coupons, canWriteCloudAsStaff, buildAuthHeaders, showToast]
   );
 
   const upsertBanner = useCallback(
     async (banner: Banner) => {
+      const prevBanners = banners;
       const clean = { ...banner, id: banner.id || makeId('ban') };
       const exists = banners.some((b) => b.id === clean.id);
       const nextBanners = (
@@ -2595,13 +2442,24 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       ).sort((a, b) => a.sortOrder - b.sortOrder);
       setBanners(nextBanners);
       if (canWriteCloudAsStaff) {
-        const headers = await buildAuthHeaders();
-        await fetch('/api/admin/banners', {
-          method: 'POST',
-          headers,
-          credentials: 'same-origin',
-          body: JSON.stringify(clean),
-        }).catch(() => {});
+        try {
+          const headers = await buildAuthHeaders();
+          const res = await fetch('/api/admin/banners', {
+            method: 'POST',
+            headers,
+            credentials: 'same-origin',
+            body: JSON.stringify(clean),
+          });
+          if (!res.ok) {
+            setBanners(prevBanners);
+            showToast('Failed to save banner on server.');
+            return;
+          }
+        } catch {
+          setBanners(prevBanners);
+          showToast('Could not reach server to save banner.');
+          return;
+        }
       }
       showToast('Homepage banner saved.');
     },
@@ -2610,18 +2468,30 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   const deleteBanner = useCallback(
     async (bannerId: string) => {
+      const prevBanners = banners;
       setBanners((prev) => prev.filter((b) => b.id !== bannerId));
       if (canWriteCloudAsStaff) {
-        const headers = await buildAuthHeaders();
-        await fetch(`/api/admin/banners/${encodeURIComponent(bannerId)}`, {
-          method: 'DELETE',
-          headers,
-          credentials: 'same-origin',
-        }).catch(() => {});
+        try {
+          const headers = await buildAuthHeaders();
+          const res = await fetch(`/api/admin/banners/${encodeURIComponent(bannerId)}`, {
+            method: 'DELETE',
+            headers,
+            credentials: 'same-origin',
+          });
+          if (!res.ok) {
+            setBanners(prevBanners);
+            showToast('Failed to delete banner on server.');
+            return;
+          }
+        } catch {
+          setBanners(prevBanners);
+          showToast('Could not reach server to delete banner.');
+          return;
+        }
       }
       showToast('Homepage banner deleted.');
     },
-    [canWriteCloudAsStaff, buildAuthHeaders, showToast]
+    [banners, canWriteCloudAsStaff, buildAuthHeaders, showToast]
   );
 
   const updateStoreSettings = useCallback(
@@ -2899,16 +2769,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     user,
     authReady,
     firebaseSynced,
-    isSyncingFirestore,
     paymentHealth,
     activeStaffRole,
     isVerifiedOwner,
-    customerToken,
     driverToken,
     setPreviewStaffRole,
     signInWithGoogle,
     signOutUser,
-    syncCatalogToFirestore,
     categories,
     brands,
     products,
@@ -2945,9 +2812,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     vegOnlyPreference,
     appearanceMode,
     bookmarkedRecipeIds,
-    walletBalance,
     totalLifetimeSavings,
-    customerPhoneSession,
     deliveryDriverSession,
     cartSummary,
     setSelectedPincode,
@@ -2963,10 +2828,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setVegOnlyPreference,
     setAppearanceMode,
     toggleBookmarkRecipe,
-    requestCustomerPhoneOtp,
-    verifyCustomerPhoneOtp,
-    signInWithPhone,
-    signOutCustomerSession,
     deliverySignInWithPin,
     deliverySignInWithGoogle,
     deliverySignOut,

@@ -6,10 +6,10 @@ import {
   safeTimingEqual,
   verifySessionToken,
 } from '../../server/db/cryptoWeb.ts';
+import { toPublicProduct } from '../../server/db/mappers.ts';
 import type { VerifiedStaffActor } from '../../server/db/tursoCatalogRepo.ts';
 import {
   TursoStoreService,
-  type VerifiedCustomerSession,
   type VerifiedDriverSession,
 } from '../../server/db/tursoOrdersRepo.ts';
 import type {
@@ -110,18 +110,6 @@ export function createWorkerApp(deps?: WorkerDeps) {
     );
   }
 
-  async function resolveCustomerSession(
-    c: Context<{ Bindings: WorkerEnv }>,
-    service: TursoStoreService
-  ): Promise<VerifiedCustomerSession | null> {
-    const headerToken = (c.req.header('x-customer-token') || '').trim();
-    const cookieToken = parseCookieValue(c.req.header('cookie'), 'dk_customer_session');
-    return verifySessionToken<VerifiedCustomerSession>(
-      headerToken || cookieToken,
-      await service.getSessionSecret()
-    );
-  }
-
   async function requireStaff(
     c: Context<{ Bindings: WorkerEnv }>,
     service: TursoStoreService,
@@ -187,18 +175,6 @@ export function createWorkerApp(deps?: WorkerDeps) {
     return c.json(versions, 200, { 'Cache-Control': 'no-store' });
   });
 
-  // Backward-compatible minimal event stream endpoint
-  app.get('/api/events', () => {
-    const payload = `data: ${JSON.stringify({ type: 'connected', updatedAt: new Date().toISOString() })}\n\n`;
-    return new Response(payload, {
-      status: 200,
-      headers: {
-        'Content-Type': 'text/event-stream',
-        'Cache-Control': 'no-cache',
-      },
-    });
-  });
-
   app.get('/api/catalog', async (c) => {
     const service = getService(c.env);
     const limitParam = Number(c.req.query('limit') || 120);
@@ -212,6 +188,17 @@ export function createWorkerApp(deps?: WorkerDeps) {
     const service = getService(c.env);
     const includeArchived = c.req.query('includeArchived') === '1';
     const activeOnly = c.req.query('activeOnly') !== '0';
+    const fb = await resolveFirebaseIdentity(c);
+    const staffActor = fb ? await service.resolveStaffActor(fb) : null;
+    const isBackofficeStaff = Boolean(
+      staffActor && staffActor.role !== 'delivery_driver'
+    );
+    if ((includeArchived || !activeOnly) && !isBackofficeStaff) {
+      return c.json(
+        { error: 'Staff sign-in is required to view archived or hidden products.' },
+        fb ? 403 : 401
+      );
+    }
     const result = await service.queryProducts({
       categoryId: c.req.query('category') || 'all',
       search: c.req.query('search') || '',
@@ -222,19 +209,33 @@ export function createWorkerApp(deps?: WorkerDeps) {
       sort: c.req.query('sort') || 'popular',
       page: Number(c.req.query('page') || 1),
       limit: Number(c.req.query('limit') || 24),
-      includeArchived,
-      activeOnly,
+      includeArchived: isBackofficeStaff ? includeArchived : false,
+      activeOnly: isBackofficeStaff ? activeOnly : true,
     });
-    return c.json(result, 200, {
-      'Cache-Control': includeArchived ? 'no-store' : 'public, max-age=10, stale-while-revalidate=30',
+    const payload = isBackofficeStaff
+      ? result
+      : { ...result, items: result.items.map(toPublicProduct) };
+    return c.json(payload, 200, {
+      'Cache-Control':
+        isBackofficeStaff || includeArchived
+          ? 'no-store'
+          : 'public, max-age=10, stale-while-revalidate=30',
     });
   });
 
   app.get('/api/products/by-ids', async (c) => {
     const service = getService(c.env);
+    const fb = await resolveFirebaseIdentity(c);
+    const staffActor = fb ? await service.resolveStaffActor(fb) : null;
+    const isBackofficeStaff = Boolean(
+      staffActor && staffActor.role !== 'delivery_driver'
+    );
     const rawIds = (c.req.query('ids') || '').split(',').map((s) => s.trim()).filter(Boolean);
     const items = await service.getProductsByIds(rawIds);
-    return c.json({ items });
+    const visibleItems = isBackofficeStaff
+      ? items
+      : items.filter((p) => !p.archived && p.active).map(toPublicProduct);
+    return c.json({ items: visibleItems });
   });
 
   app.post('/api/catalog/notify', async (c) => {
@@ -244,9 +245,8 @@ export function createWorkerApp(deps?: WorkerDeps) {
       return c.json({ error: 'Valid productId is required.' }, 400);
     }
     const fb = await resolveFirebaseIdentity(c);
-    const cust = await resolveCustomerSession(c, service);
     const clientIp = c.req.header('cf-connecting-ip') || 'web';
-    const shopperKey = fb?.uid || (cust?.phone ? `phone-${cust.phone}` : `anon-${clientIp}`);
+    const shopperKey = fb?.uid || `anon-${clientIp}`;
     return c.json(await service.toggleRestockInterest(body.productId, shopperKey));
   });
 
@@ -267,48 +267,7 @@ export function createWorkerApp(deps?: WorkerDeps) {
     return new Response(responseBody, { status: 200, headers });
   });
 
-  // ==================== PHONE OTP AUTH ====================
-
-  app.post('/api/auth/phone/request-otp', async (c) => {
-    const service = getService(c.env);
-    const { phone } = await parseJsonBody<{ phone?: string }>(c);
-    const result = await service.requestPhoneOtp(String(phone || ''));
-    if (!result.ok) {
-      return c.json({ sent: false, error: result.error }, 400);
-    }
-    const smsConfigured = Boolean((c.env.SMS_API_KEY || '').trim());
-    return c.json({
-      sent: true,
-      phone: result.phone,
-      deliveryMode: smsConfigured ? 'sms' : 'demo_preview',
-      ...(smsConfigured ? {} : { previewOtp: result.previewOtp }),
-      expiresInSeconds: result.expiresInSeconds,
-    });
-  });
-
-  app.post('/api/auth/phone/verify-otp', async (c) => {
-    const service = getService(c.env);
-    const { phone, code, name } = await parseJsonBody<{
-      phone?: string;
-      code?: string;
-      name?: string;
-    }>(c);
-    const result = await service.verifyPhoneOtp(String(phone || ''), String(code || ''), name);
-    if (!result.ok) {
-      return c.json({ verified: false, error: result.error }, 401);
-    }
-    const isHttps = new URL(c.req.url).protocol === 'https:';
-    c.header(
-      'Set-Cookie',
-      formatSessionCookie('dk_customer_session', result.token, 14 * 24 * 60 * 60, isHttps)
-    );
-    return c.json({
-      verified: true,
-      phone: result.session.phone,
-      name: result.session.name,
-      token: result.token,
-    });
-  });
+  // ==================== GOOGLE AUTH ROLE LOOKUP ====================
 
   app.get('/api/auth/staff-role', async (c) => {
     const service = getService(c.env);
@@ -331,25 +290,18 @@ export function createWorkerApp(deps?: WorkerDeps) {
     });
   });
 
-  app.post('/api/auth/phone/logout', (c) => {
-    const isHttps = new URL(c.req.url).protocol === 'https:';
-    c.header('Set-Cookie', formatSessionCookie('dk_customer_session', '', 0, isHttps));
-    return c.json({ ok: true });
-  });
-
-  // ==================== CUSTOMER DATA & ORDERS ====================
+  // ==================== CUSTOMER DATA & ORDERS (Google Sign-In Only) ====================
 
   app.get('/api/customer/orders', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
-    if (!fb && !phoneSession) {
-      return c.json({ error: 'Customer sign-in required to fetch synced orders.' }, 401);
+    if (!fb) {
+      return c.json({ error: 'Google sign-in required to fetch synced orders.' }, 401);
     }
     return c.json(
       await service.getOrdersAndFinanceForCustomer({
-        uid: fb?.uid || null,
-        phone: phoneSession?.phone || null,
+        uid: fb.uid,
+        phone: null,
       })
     );
   });
@@ -357,82 +309,67 @@ export function createWorkerApp(deps?: WorkerDeps) {
   app.get('/api/customer/addresses', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
-    const uid = fb?.uid || (phoneSession ? `cust-${phoneSession.phone}` : null);
-    if (!uid) return c.json({ error: 'Sign in required.' }, 401);
-    return c.json({ addresses: await service.getCustomerAddresses(uid) });
+    if (!fb) return c.json({ error: 'Google sign-in required.' }, 401);
+    return c.json({ addresses: await service.getCustomerAddresses(fb.uid) });
   });
 
   app.post('/api/customer/addresses', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
-    const uid = fb?.uid || (phoneSession ? `cust-${phoneSession.phone}` : null);
-    if (!uid) return c.json({ error: 'Sign in required.' }, 401);
+    if (!fb) return c.json({ error: 'Google sign-in required.' }, 401);
     const address = await parseJsonBody<DeliveryAddress & { id?: string }>(c);
-    const saved = await service.upsertCustomerAddress(uid, address);
+    const saved = await service.upsertCustomerAddress(fb.uid, address);
     return c.json({ address: saved });
   });
 
   app.delete('/api/customer/addresses/:addressId', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
-    const uid = fb?.uid || (phoneSession ? `cust-${phoneSession.phone}` : null);
-    if (!uid) return c.json({ error: 'Sign in required.' }, 401);
-    await service.deleteCustomerAddress(uid, c.req.param('addressId'));
+    if (!fb) return c.json({ error: 'Google sign-in required.' }, 401);
+    await service.deleteCustomerAddress(fb.uid, c.req.param('addressId'));
     return c.json({ deleted: true });
   });
 
   app.get('/api/customer/cart', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
-    const uid = fb?.uid || (phoneSession ? `cust-${phoneSession.phone}` : null);
-    if (!uid) return c.json({ error: 'Sign in required.' }, 401);
-    return c.json(await service.getCustomerCart(uid));
+    if (!fb) return c.json({ error: 'Google sign-in required.' }, 401);
+    return c.json(await service.getCustomerCart(fb.uid));
   });
 
   app.put('/api/customer/cart', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
-    const uid = fb?.uid || (phoneSession ? `cust-${phoneSession.phone}` : null);
-    if (!uid) return c.json({ error: 'Sign in required.' }, 401);
+    if (!fb) return c.json({ error: 'Google sign-in required.' }, 401);
     const body = await parseJsonBody<{ items?: CartItem[]; couponCode?: string }>(c);
-    await service.saveCustomerCart(uid, Array.isArray(body.items) ? body.items : [], body.couponCode || '');
+    await service.saveCustomerCart(fb.uid, Array.isArray(body.items) ? body.items : [], body.couponCode || '');
     return c.json({ ok: true });
   });
 
   app.get('/api/customer/preferences', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
-    const uid = fb?.uid || (phoneSession ? `cust-${phoneSession.phone}` : null);
-    if (!uid) return c.json({ error: 'Sign in required.' }, 401);
-    return c.json({ preferences: await service.getUserPreferences(uid) });
+    if (!fb) return c.json({ error: 'Google sign-in required.' }, 401);
+    return c.json({ preferences: await service.getUserPreferences(fb.uid) });
   });
 
   app.put('/api/customer/preferences', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
-    const uid = fb?.uid || (phoneSession ? `cust-${phoneSession.phone}` : null);
-    if (!uid) return c.json({ error: 'Sign in required.' }, 401);
+    if (!fb) return c.json({ error: 'Google sign-in required.' }, 401);
     const body = await parseJsonBody<{
       wishlistIds?: string[];
       bookmarkedRecipeIds?: string[];
       notifyOutOfStockIds?: string[];
       vegOnlyPreference?: boolean;
     }>(c);
-    await service.saveUserPreferences(uid, body);
+    await service.saveUserPreferences(fb.uid, body);
     return c.json({ ok: true });
   });
 
   app.post('/api/orders/validate', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
     const body = await parseJsonBody<{
       cartItems?: CartItem[];
       pincode?: string;
@@ -441,7 +378,6 @@ export function createWorkerApp(deps?: WorkerDeps) {
       riderTip?: number;
       deliveryDayIso?: string;
       deliverySlotId?: string;
-      walletUseRequested?: boolean;
     }>(c);
 
     const check = await service.validateOrderRequest({
@@ -452,8 +388,7 @@ export function createWorkerApp(deps?: WorkerDeps) {
       riderTip: body.riderTip,
       deliveryDayIso: body.deliveryDayIso,
       deliverySlotId: body.deliverySlotId,
-      walletUseRequested: body.walletUseRequested,
-      customerIdentity: { uid: fb?.uid || null, phone: phoneSession?.phone || null },
+      customerIdentity: { uid: fb?.uid || null, phone: null },
     });
 
     if (!check.valid) {
@@ -472,7 +407,6 @@ export function createWorkerApp(deps?: WorkerDeps) {
       valid: true,
       calculation: check.calculation,
       riderTip: check.riderTip || 0,
-      walletApplied: check.walletApplied || 0,
       payableTotal: check.payableTotal,
       deliverySlotLabel: check.deliverySlotLabel,
       validatedAt: new Date().toISOString(),
@@ -482,7 +416,12 @@ export function createWorkerApp(deps?: WorkerDeps) {
   app.post('/api/orders', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
+    if (!fb) {
+      return c.json(
+        { error: 'Please sign in with Google to place your order.' },
+        401
+      );
+    }
     const body = await parseJsonBody<{
       customerName?: string;
       customerPhone?: string;
@@ -496,7 +435,6 @@ export function createWorkerApp(deps?: WorkerDeps) {
       deliveryDayIso?: string;
       deliverySlotId?: string;
       deliverySlotLabel?: string;
-      walletUseRequested?: boolean;
     }>(c);
 
     if (!body.deliveryAddress || !body.customerName?.trim() || !body.customerPhone) {
@@ -522,11 +460,10 @@ export function createWorkerApp(deps?: WorkerDeps) {
       deliveryDayIso: body.deliveryDayIso,
       deliverySlotId: body.deliverySlotId,
       deliverySlotLabel: body.deliverySlotLabel,
-      walletUseRequested: body.walletUseRequested,
       customerIdentity: {
-        uid: fb?.uid || null,
-        email: fb?.email || null,
-        phone: phoneSession?.phone || null,
+        uid: fb.uid,
+        email: fb.email,
+        phone: null,
       },
     });
 
@@ -539,7 +476,6 @@ export function createWorkerApp(deps?: WorkerDeps) {
         order: result.order,
         payment: result.payment,
         updatedProducts: result.updatedProducts,
-        walletBalance: result.walletBalance,
       },
       result.statusCode as 201
     );
@@ -548,7 +484,6 @@ export function createWorkerApp(deps?: WorkerDeps) {
   app.post('/api/orders/:orderId/cancel', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
     const staffActor = fb ? await service.resolveStaffActor(fb) : null;
     const isStaffOrderMgr =
       staffActor &&
@@ -556,23 +491,26 @@ export function createWorkerApp(deps?: WorkerDeps) {
         staffActor.role === 'manager' ||
         staffActor.role === 'order_manager');
 
-    if (!isStaffOrderMgr && !fb && !phoneSession) {
-      return c.json({ error: 'Sign in required to cancel orders.' }, 401);
+    if (!isStaffOrderMgr && !fb) {
+      return c.json({ error: 'Sign in with Google required to cancel orders.' }, 401);
     }
 
     const body = await parseJsonBody<{ reason?: string }>(c);
     const result = await service.cancelOrder({
       orderId: c.req.param('orderId'),
-      actorUid: staffActor?.uid || fb?.uid || `cust-${phoneSession?.phone}`,
-      actorLabel: staffActor?.email || fb?.email || phoneSession?.phone || 'customer',
+      actorUid: staffActor?.uid || fb!.uid,
+      actorLabel: staffActor?.email || fb!.email || 'customer',
       actorRole: staffActor?.role || 'customer',
       isCustomerSelf: !isStaffOrderMgr,
-      customerPhone: phoneSession?.phone || null,
       reason: body.reason,
     });
 
     if (!result.ok) return c.json({ error: result.error }, result.statusCode as 400);
-    return c.json({ order: result.order, updatedProducts: result.updatedProducts });
+    return c.json({
+      order: result.order,
+      updatedProducts: result.updatedProducts,
+      refund: result.refund,
+    });
   });
 
   // ==================== PAYMENTS ====================
@@ -580,36 +518,61 @@ export function createWorkerApp(deps?: WorkerDeps) {
   app.post('/api/payments/create-order', async (c) => {
     const service = getService(c.env);
     const fb = await resolveFirebaseIdentity(c);
-    const phoneSession = await resolveCustomerSession(c, service);
     const driver = await resolveDriverSession(c, service);
+    if (!fb && !driver) {
+      return c.json({ error: 'Please sign in with Google to continue to payment.' }, 401);
+    }
     const body = await parseJsonBody<{
       cartItems?: CartItem[];
       pincode?: string;
       couponCode?: string;
       riderTip?: number;
-      walletUseRequested?: boolean;
-      amount?: number;
+      orderId?: string;
       orderNumber?: string;
       idempotencyKey?: string;
       method?: 'UPI' | 'UPI_QR';
-      upiId?: string;
-      payeeName?: string;
+      orderDraft?: {
+        customerName?: string;
+        customerPhone?: string;
+        deliveryAddress?: DeliveryAddress;
+        deliveryDayIso?: string;
+        deliverySlotId?: string;
+        deliverySlotLabel?: string;
+      };
     }>(c);
 
-    const fallbackAmount = driver || !body.cartItems ? body.amount : undefined;
+    const ownerUid = driver ? `driver:${driver.driverId}` : fb!.uid;
+    const orderDraftJson =
+      fb && body.orderDraft && body.orderDraft.deliveryAddress && Array.isArray(body.cartItems)
+        ? JSON.stringify({
+            customerName: body.orderDraft.customerName || fb.displayName || 'Customer',
+            customerPhone: body.orderDraft.customerPhone || '',
+            deliveryAddress: body.orderDraft.deliveryAddress,
+            cartItems: body.cartItems,
+            couponCode: body.couponCode || '',
+            riderTip: Number(body.riderTip) || 0,
+            deliveryDayIso: body.orderDraft.deliveryDayIso,
+            deliverySlotId: body.orderDraft.deliverySlotId,
+            deliverySlotLabel: body.orderDraft.deliverySlotLabel,
+            paymentMethod: body.method === 'UPI_QR' ? 'UPI_QR' : 'UPI',
+            idempotencyKey: body.idempotencyKey,
+            customerIdentity: { uid: fb.uid, email: fb.email },
+          })
+        : undefined;
+
     const result = await service.createPaymentIntent({
       cartItems: body.cartItems,
       pincode: body.pincode,
       couponCode: body.couponCode,
       riderTip: body.riderTip,
-      walletUseRequested: body.walletUseRequested,
-      customerIdentity: { uid: fb?.uid || null, phone: phoneSession?.phone || null },
-      fallbackAmount,
+      customerIdentity: { uid: fb?.uid || null, phone: null },
+      driverSession: driver,
+      orderId: body.orderId,
       orderNumber: body.orderNumber,
       idempotencyKey: body.idempotencyKey,
       method: body.method,
-      upiId: body.upiId,
-      payeeName: body.payeeName,
+      ownerUid,
+      orderDraftJson,
     });
 
     if (!result.ok) return c.json({ error: result.error }, result.statusCode as 400);
@@ -630,12 +593,23 @@ export function createWorkerApp(deps?: WorkerDeps) {
 
   app.get('/api/payments/status/:gatewayOrderId', async (c) => {
     const service = getService(c.env);
+    const fb = await resolveFirebaseIdentity(c);
+    const driver = await resolveDriverSession(c, service);
+    const staffActor = fb ? await service.resolveStaffActor(fb) : null;
+    if (!fb && !driver) {
+      return c.json({ error: 'Sign in required to check payment status.' }, 401);
+    }
     const gatewayOrderId = (c.req.param('gatewayOrderId') || '').trim();
     if (!gatewayOrderId || gatewayOrderId.length > 120) {
       return c.json({ error: 'Invalid payment order reference.' }, 400);
     }
     const intent = await service.getPaymentIntentStatus(gatewayOrderId);
     if (!intent) return c.json({ error: 'Payment session not found or expired.' }, 404);
+    const callerKey = driver ? `driver:${driver.driverId}` : fb?.uid || '';
+    const isStaff = Boolean(staffActor && staffActor.role !== 'delivery_driver');
+    if (intent.ownerUid && !isStaff && intent.ownerUid !== callerKey) {
+      return c.json({ error: 'You do not have access to this payment session.' }, 403);
+    }
     return c.json({
       gatewayOrderId: intent.gatewayOrderId,
       orderNumber: intent.orderNumber,
@@ -648,10 +622,15 @@ export function createWorkerApp(deps?: WorkerDeps) {
 
   app.post('/api/payments/submit-utr', async (c) => {
     const service = getService(c.env);
+    const fb = await resolveFirebaseIdentity(c);
+    if (!fb) {
+      return c.json({ error: 'Please sign in with Google to submit a payment reference.' }, 401);
+    }
     const body = await parseJsonBody<{ gatewayOrderId?: string; utrNumber?: string }>(c);
     const result = await service.submitUtrReference(
       String(body.gatewayOrderId || ''),
-      String(body.utrNumber || '')
+      String(body.utrNumber || ''),
+      fb.uid
     );
     return c.json(result.body, result.statusCode as 200);
   });
@@ -660,8 +639,14 @@ export function createWorkerApp(deps?: WorkerDeps) {
     const service = getService(c.env);
     const rawBody = await c.req.text();
     const sigHeader = c.req.header('x-razorpay-signature') || '';
-    const secret =
-      (c.env.RAZORPAY_WEBHOOK_SECRET || '').trim() || (await service.getPaymentSigningSecret());
+    const configuredWebhookSecret = (c.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+    if (!configuredWebhookSecret && service.isLiveRazorpay) {
+      return c.json(
+        { received: false, error: 'RAZORPAY_WEBHOOK_SECRET is not configured on the server.' },
+        503
+      );
+    }
+    const secret = configuredWebhookSecret || (await service.getPaymentSigningSecret());
 
     if (!sigHeader) {
       return c.json({ received: false, error: 'Missing webhook signature header.' }, 401);
@@ -800,6 +785,7 @@ export function createWorkerApp(deps?: WorkerDeps) {
       );
     }
     const body = await parseJsonBody<{
+      orderId?: string;
       gatewayOrderId?: string;
       orderNumber?: string;
       expectedAmount?: number;
@@ -810,6 +796,7 @@ export function createWorkerApp(deps?: WorkerDeps) {
     }>(c);
     const result = await service.driverVerifyCodQr({
       driver,
+      orderId: body.orderId,
       gatewayOrderId: body.gatewayOrderId,
       orderNumber: body.orderNumber,
       expectedAmount: Number(body.expectedAmount),

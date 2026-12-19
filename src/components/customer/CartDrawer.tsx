@@ -72,7 +72,9 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
 
   if (!open) return null;
 
-  const activeCoupons = coupons.filter((c) => c.active);
+  const activeCoupons = coupons.filter(
+    (c) => c.active && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now())
+  );
   const freeDeliveryThreshold = Math.max(
     1,
     activeZone?.freeDeliveryThreshold ?? storeSettings.freeDeliveryThreshold ?? 299

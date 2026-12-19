@@ -26,7 +26,6 @@ export const ProductCard: React.FC<ProductCardProps> = ({
   showRemoveFromWishlist = false,
   etaMins = 180,
 }) => {
-  void etaMins;
   const {
     cart,
     addToCart,
@@ -248,7 +247,9 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           {/* Row 1: Delivery Speed + Scarcity */}
           <div className="flex items-center gap-1 text-[10px] font-semibold text-neutral-500 min-h-[14px]">
             <Clock className="w-2.5 h-2.5 text-[#0C831F] shrink-0" />
-            <span className="whitespace-nowrap">Same-Day</span>
+            <span className="whitespace-nowrap">
+              {etaMins > 0 && etaMins <= 90 ? `${etaMins} mins` : 'Same-Day'}
+            </span>
             {!isOutOfStock && availableStock <= product.minStockThreshold && (
               <span className="text-[#D97706] font-bold truncate">· {availableStock} left</span>
             )}

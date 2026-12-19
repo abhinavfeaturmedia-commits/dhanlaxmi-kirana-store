@@ -705,13 +705,11 @@ export const AdminSettings: React.FC = () => {
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
           <div className="sm:col-span-2 space-y-3">
             <div>
-              <label className="block font-bold text-neutral-700 mb-1.5">Store UPI QR Image URL</label>
-              <input
-                type="text"
+              <ImageUploadControl
+                label="Store UPI QR Image"
                 value={draft.upiQrImageUrl || ''}
-                onChange={(e) => setDraft({ ...draft, upiQrImageUrl: e.target.value })}
-                placeholder="/assets/aistudio/IMG-20261207-WA0000_8125218f.jpg"
-                className="apple-input w-full rounded-xl px-3.5 py-2 font-mono-num min-h-[40px]"
+                onChange={(url) => setDraft({ ...draft, upiQrImageUrl: url })}
+                folder="banners"
               />
             </div>
             <div className="max-w-[180px]">

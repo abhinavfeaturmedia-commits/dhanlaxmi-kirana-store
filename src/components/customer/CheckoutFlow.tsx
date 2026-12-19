@@ -29,7 +29,6 @@ import {
   ShieldCheck,
   Smartphone,
   VolumeX,
-  Wallet,
   X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
@@ -103,9 +102,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
 }) => {
   const {
     user,
-    customerPhoneSession,
-    customerToken,
-    walletBalance,
     cart,
     cartSummary,
     cartCouponCode,
@@ -131,8 +127,8 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   const userEditedPincodeRef = useRef(false);
 
   const [form, setForm] = useState<DeliveryAddress>({
-    fullName: defaultAddr?.fullName || user?.displayName || customerPhoneSession?.name || '',
-    phone: defaultAddr?.phone || customerPhoneSession?.phone || '',
+    fullName: defaultAddr?.fullName || user?.displayName || '',
+    phone: defaultAddr?.phone || '',
     houseFlat: defaultAddr?.houseFlat || '',
     street: defaultAddr?.street || '',
     area: defaultAddr?.area || '',
@@ -143,12 +139,12 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     label: defaultAddr?.label || 'Home',
   });
 
-  // Sync phone session if user signs in during checkout
+  // Pre-fill display name once user signs in with Google during checkout
   useEffect(() => {
-    if (customerPhoneSession?.phone && !form.phone) {
-      setForm((f) => ({ ...f, phone: customerPhoneSession.phone }));
+    if (user?.displayName && !form.fullName) {
+      setForm((f) => ({ ...f, fullName: user.displayName || '' }));
     }
-  }, [customerPhoneSession, form.phone]);
+  }, [user?.displayName, form.fullName]);
 
   // Keep header-selected delivery PIN synced into checkout until customer explicitly overrides it
   useEffect(() => {
@@ -163,7 +159,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     Boolean(defaultAddr?.instructions)
   );
   const [riderTip, setRiderTip] = useState<number>(0);
-  const [walletUseRequested, setWalletUseRequested] = useState(false);
   const [orderingForOther, setOrderingForOther] = useState(false);
   const [receiverName, setReceiverName] = useState('');
   const [receiverPhone, setReceiverPhone] = useState('');
@@ -177,13 +172,21 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   const celebratedCodesRef = useRef<Set<string>>(new Set());
 
   const scheduleHeadingId = useId();
+  const activeZoneLeadHours = useMemo(() => {
+    const matched = deliveryZones.find(
+      (z) => z.pincode === form.pincode.trim() && z.active
+    );
+    const mins = matched?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
+    return mins && mins > 0 ? mins / 60 : SAME_DAY_MIN_LEAD_HOURS;
+  }, [deliveryZones, form.pincode, storeSettings.estimatedDeliveryMins]);
   const schedulePlan = useMemo(
     () =>
       generateDeliverySchedulePlan({
         openTime: storeSettings.openTime,
         closeTime: storeSettings.closeTime,
+        minLeadHours: activeZoneLeadHours,
       }),
-    [storeSettings.openTime, storeSettings.closeTime]
+    [storeSettings.openTime, storeSettings.closeTime, activeZoneLeadHours]
   );
 
   const [deliverySlot, setDeliverySlot] = useState<'now' | 'schedule'>(() =>
@@ -196,7 +199,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   const [serverValidation, setServerValidation] = useState<{
     calculation: CartCalculationResult;
     riderTip: number;
-    walletApplied: number;
     payableTotal: number;
     deliverySlotLabel?: string;
   } | null>(null);
@@ -217,13 +219,13 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   const [idempotencySeed, setIdempotencySeed] = useState(0);
   const idempotencyKey = useMemo(
     () =>
-      `idem-${checkoutSessionNonce}-${cartSummary.grandTotal}-${cartSummary.itemCount}-${riderTip}-${walletUseRequested ? 'w1' : 'w0'}-${selectedSlotId}-${idempotencySeed}`,
+      `idem-${checkoutSessionNonce}-${cartSummary.grandTotal}-${cartSummary.itemCount}-${riderTip}-${selectedDayIso}-${selectedSlotId}-${idempotencySeed}`,
     [
       checkoutSessionNonce,
       cartSummary.grandTotal,
       cartSummary.itemCount,
       riderTip,
-      walletUseRequested,
+      selectedDayIso,
       selectedSlotId,
       idempotencySeed,
     ]
@@ -384,22 +386,15 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
 
   const activeCalc = serverValidation?.calculation || cartSummary;
   const effectiveRiderTip = serverValidation ? serverValidation.riderTip : riderTip;
-  const totalBeforeWallet =
-    Math.round((activeCalc.grandTotal + effectiveRiderTip) * 100) / 100;
-  const effectiveWalletApplied = serverValidation
-    ? serverValidation.walletApplied
-    : walletUseRequested && walletBalance > 0
-      ? Math.round(Math.min(walletBalance, totalBeforeWallet) * 100) / 100
-      : 0;
   const payableTotal = serverValidation
     ? serverValidation.payableTotal
-    : Math.max(0, Math.round((totalBeforeWallet - effectiveWalletApplied) * 100) / 100);
+    : Math.max(0, Math.round((activeCalc.grandTotal + effectiveRiderTip) * 100) / 100);
 
   // Clear cached server validation and payment intent whenever cart totals or slot change
   useEffect(() => {
     setServerValidation(null);
     setPaymentIntent(null);
-  }, [cart, cartCouponCode, riderTip, walletUseRequested, form.pincode, selectedDayIso, selectedSlotId]);
+  }, [cart, cartCouponCode, riderTip, form.pincode, selectedDayIso, selectedSlotId]);
 
   const getCustomerAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -411,11 +406,8 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
         // Proceed cleanly without Bearer token when offline
       }
     }
-    if (customerToken) {
-      headers['x-customer-token'] = customerToken;
-    }
     return headers;
-  }, [user, customerToken]);
+  }, [user]);
 
   const activeScheduleDay = useMemo(() => {
     if (deliverySlot === 'now' && schedulePlan.sameDayAvailable) {
@@ -565,6 +557,15 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   const handleProceedToPaymentSheet = async () => {
     setFormError(null);
 
+    if (!user) {
+      if (onOpenLogin) {
+        onOpenLogin();
+      } else {
+        setFormError('Please sign in with Google to place your order.');
+      }
+      return;
+    }
+
     if (!isAddressComplete) {
       setAddressDialogOpen(true);
       if (form.fullName.trim().length < 2) {
@@ -601,14 +602,12 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
           riderTip,
           deliveryDayIso: activeScheduleDay?.iso,
           deliverySlotId: activeScheduleSlot?.id,
-          walletUseRequested,
         }),
       });
       const data = await parseApiJsonResponse<{
         valid?: boolean;
         calculation?: CartCalculationResult;
         riderTip?: number;
-        walletApplied?: number;
         payableTotal?: number;
         deliverySlotLabel?: string;
       }>(res, 'Could not validate order prices and stock.');
@@ -622,7 +621,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       setServerValidation({
         calculation: data.calculation,
         riderTip: Number(data.riderTip || 0),
-        walletApplied: Number(data.walletApplied || 0),
         payableTotal: Number(data.payableTotal ?? data.calculation.grandTotal),
         deliverySlotLabel: data.deliverySlotLabel,
       });
@@ -681,13 +679,21 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
           pincode: form.pincode.trim(),
           couponCode: cartCouponCode,
           riderTip: effectiveRiderTip,
-          walletUseRequested,
-          amount: payableTotal,
           orderNumber: draftOrderNumber,
           idempotencyKey: key,
           method,
-          upiId: storeSettings.upiId,
-          payeeName: merchantPayeeName,
+          orderDraft: {
+            customerName: form.fullName.trim(),
+            customerPhone: form.phone.trim(),
+            deliveryAddress: {
+              ...form,
+              pincode: form.pincode.trim(),
+              instructions: getEffectiveInstructions(),
+            },
+            deliveryDayIso: activeScheduleDay?.iso,
+            deliverySlotId: activeScheduleSlot?.id,
+            deliverySlotLabel: serverValidation?.deliverySlotLabel || scheduledWindow,
+          },
         }),
       });
       const intentJson = await parseApiJsonResponse<{
@@ -756,7 +762,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
         deliveryDayIso: activeScheduleDay?.iso,
         deliverySlotId: activeScheduleSlot?.id,
         deliverySlotLabel: serverValidation?.deliverySlotLabel || scheduledWindow,
-        walletUseRequested,
         saveAddressForFuture,
       });
       clearPendingUpiSession();
@@ -776,7 +781,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       activeScheduleSlot?.id,
       serverValidation?.deliverySlotLabel,
       scheduledWindow,
-      walletUseRequested,
       saveAddressForFuture,
     ]
   );
@@ -785,7 +789,10 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     async (gatewayOrderId: string, silent = false) => {
       setUpiRedirectState((prev) => (prev ? { ...prev, checkingStatus: true } : prev));
       try {
-        const res = await fetch(`/api/payments/status/${encodeURIComponent(gatewayOrderId)}`);
+        const headers = await getCustomerAuthHeaders();
+        const res = await fetch(`/api/payments/status/${encodeURIComponent(gatewayOrderId)}`, {
+          headers,
+        });
         const data = await tryReadOptionalJson<{
           status?: string;
           transactionRef?: string | null;
@@ -977,9 +984,10 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     setSubmittingUtr(true);
     try {
       const intent = await ensurePaymentIntent(resolvedMethod);
+      const headers = await getCustomerAuthHeaders();
       const res = await fetch('/api/payments/submit-utr', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
           gatewayOrderId: intent.gatewayOrderId,
           utrNumber: cleanedUtr,
@@ -1044,23 +1052,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
           ? 'Please enter the 12-digit UPI UTR / Reference No. from your payment app receipt above to confirm QR payment (or use Demo Simulation when testing).'
           : `Please enter the 12-digit UPI UTR / Reference No. from ${upiRedirectState?.appName || 'your UPI app'} above so our store can verify and confirm your order.`
       );
-    } finally {
-      setProcessingPayment(false);
-    }
-  };
-
-  const handleConfirmWalletFullOrder = async () => {
-    if (processingPayment || payableTotal > 0 || effectiveWalletApplied <= 0) return;
-    setPaymentError(null);
-    setProcessingPayment(true);
-    try {
-      await finalizePaidOrder({
-        method: 'UPI',
-        paymentStatus: 'paid',
-        transactionRef: 'WALLET',
-      });
-    } catch (err) {
-      setPaymentError(err instanceof Error ? err.message : 'Unable to complete wallet order.');
     } finally {
       setProcessingPayment(false);
     }
@@ -1235,18 +1226,18 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
             </div>
           </div>
 
-          {/* Gentle Sign-in Strip if guest (never blocks checkout) */}
-          {!user && !customerPhoneSession && onOpenLogin && (
+          {/* One-click Google Sign-in prompt if signed out */}
+          {!user && onOpenLogin && (
             <div className="bg-[#FFF8DB] border border-amber-200 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-amber-950">
-                Sign in with your mobile number to sync addresses &amp; saved rewards.
+                Sign in with Google (1 click) to continue to payment &amp; track orders.
               </span>
               <button
                 type="button"
                 onClick={onOpenLogin}
                 className="font-extrabold text-[#0C831F] whitespace-nowrap hover:underline cursor-pointer"
               >
-                Log in
+                Sign in with Google
               </button>
             </div>
           )}
@@ -1480,7 +1471,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
             {showCouponList && (
               <div className="px-3.5 pb-3.5 pt-1 border-t border-[#F1F3F7] space-y-2 animate-fade-up">
                 {coupons
-                  .filter((c) => c.active)
+                  .filter((c) => c.active && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now()))
                   .map((cpn) => {
                     const isApplied = cartSummary.appliedCoupon?.code === cpn.code;
                     return (
@@ -1572,35 +1563,8 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                 </div>
               )}
 
-              {walletBalance > 0 && (
-                <div className="rounded-xl bg-[#F0F9F1] border border-[#0C831F]/25 px-3 py-2 flex items-center justify-between gap-2">
-                  <div className="min-w-0">
-                    <p className="font-bold text-neutral-900 flex items-center gap-1.5">
-                      <Wallet className="w-3.5 h-3.5 text-[#0C831F]" />
-                      Dhanlaxmi Money Store Credit ({formatINR(walletBalance)})
-                    </p>
-                    <p className="text-[10px] text-neutral-600">
-                      Instant credit usable on any grocery order
-                    </p>
-                  </div>
-                  <AppleSwitch
-                    checked={walletUseRequested}
-                    onChange={setWalletUseRequested}
-                    label="Use Store Credit"
-                    accent="green"
-                  />
-                </div>
-              )}
-
-              {effectiveWalletApplied > 0 && (
-                <div className="flex justify-between font-bold text-[#0C831F]">
-                  <span>Store Credit Wallet Applied</span>
-                  <span>-{formatINR(effectiveWalletApplied)}</span>
-                </div>
-              )}
-
               <div className="pt-2 border-t border-[#F1F3F7] flex justify-between text-sm font-extrabold text-neutral-950">
-                <span>{effectiveWalletApplied > 0 ? 'Net payable' : 'Grand total'}</span>
+                <span>Grand total</span>
                 <span>{formatINR(payableTotal)}</span>
               </div>
             </div>
@@ -1759,7 +1723,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
           <section className="bg-white rounded-2xl border border-[#EAECEF] p-3.5 space-y-1">
             <h2 className="text-xs font-extrabold text-neutral-950">Cancellation Policy</h2>
             <p className="text-[11px] text-neutral-500 leading-relaxed">
-              Orders cannot be cancelled once packed for delivery. In case of unexpected delays, a full refund is provided for prepaid UPI orders.
+              Orders can be cancelled before they are marked packed. Prepaid UPI cancellations are refunded back to your bank account; COD stock is reserved when the store accepts your order.
             </p>
           </section>
 
@@ -1835,12 +1799,10 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
               </button>
               <div>
                 <h1 className="text-sm sm:text-base font-extrabold text-neutral-950 tabular-nums">
-                  {effectiveWalletApplied > 0 ? 'Net payable: ' : 'Bill total: '}
-                  {formatINR(payableTotal)}
+                  Bill total: {formatINR(payableTotal)}
                 </h1>
                 <p className="text-[11px] font-semibold text-[#0C831F]">
                   Prices &amp; stock verified · {scheduledWindow}
-                  {effectiveWalletApplied > 0 ? ` · Wallet -${formatINR(effectiveWalletApplied)}` : ''}
                 </p>
               </div>
             </div>
@@ -2074,9 +2036,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                 onClick={() => {
                   setPaymentError(null);
                   const cleaned = utrInput.replace(/\D/g, '');
-                  if (payableTotal === 0 && effectiveWalletApplied > 0) {
-                    void handleConfirmWalletFullOrder();
-                  } else if (paymentMethod === 'COD') {
+                  if (paymentMethod === 'COD') {
                     void handleConfirmOrder(false, 'COD');
                   } else if (validateUpiUtr(cleaned)) {
                     void submitUtrCode(cleaned, paymentMethod === 'UPI_QR' ? 'UPI_QR' : 'UPI');
@@ -2092,32 +2052,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                 Retry Payment
               </button>
             </div>
-          )}
-
-          {payableTotal === 0 && effectiveWalletApplied > 0 && (
-            <section className="rounded-2xl border border-[#0C831F] bg-[#F0F9F1] p-4 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-extrabold text-neutral-950">
-                    Covered in full by Dhanlaxmi Money Store Credit
-                  </h2>
-                  <p className="text-xs text-neutral-600 mt-0.5">
-                    {formatINR(effectiveWalletApplied)} will be deducted from your wallet — ₹0 remaining.
-                  </p>
-                </div>
-                <Wallet className="w-6 h-6 text-[#0C831F] shrink-0" />
-              </div>
-              <button
-                type="button"
-                disabled={processingPayment}
-                onClick={() => void handleConfirmWalletFullOrder()}
-                className="blinkit-btn-primary w-full min-h-[46px] rounded-xl py-2.5 text-sm font-extrabold cursor-pointer disabled:opacity-60"
-              >
-                {processingPayment
-                  ? 'Placing Wallet Order...'
-                  : `Place Order Using ${formatINR(effectiveWalletApplied)} Store Credit`}
-              </button>
-            </section>
           )}
 
           {/* Recommended UPI Apps Card (Blinkit Screen 1) */}
@@ -2522,11 +2456,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                       : 'Pay at Doorstep'}
                 </strong>
               </p>
-              {confirmedOrder.walletUsed ? (
-                <p className="text-[11px] text-[#0C831F] mt-0.5">
-                  Wallet Store Credit used: -{formatINR(confirmedOrder.walletUsed)}
-                </p>
-              ) : null}
               {confirmedOrder.riderTip ? (
                 <p className="text-[11px] text-neutral-600 mt-0.5">
                   Rider Tip included: {formatINR(confirmedOrder.riderTip)}

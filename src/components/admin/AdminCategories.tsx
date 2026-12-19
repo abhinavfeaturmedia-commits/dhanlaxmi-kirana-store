@@ -7,16 +7,7 @@ import { AppleSwitch } from '../ui/AppleSwitch';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { ImageUploadControl } from './ImageUploadControl';
-import type { Category } from '../../types/commerce';
-
-const CATEGORY_GROUPS = [
-  'Fruits & Vegetables',
-  'Dairy, Bread & Eggs',
-  'Staples, Grains & Oils',
-  'Snacks & Beverages',
-  'Home & Personal Care',
-  'Grocery & Essentials',
-];
+import { CATEGORY_GROUPS, type Category } from '../../types/commerce';
 
 const CATEGORY_IMAGES = [
   { label: 'Default Category Icon', url: '' },

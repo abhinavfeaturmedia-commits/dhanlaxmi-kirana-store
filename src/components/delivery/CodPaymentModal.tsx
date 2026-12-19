@@ -142,12 +142,10 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
         ...(driverToken ? { 'x-driver-token': driverToken } : {}),
       },
       body: JSON.stringify({
-        amount: order.amountToCollect || order.grandTotal,
+        orderId: order.id,
         orderNumber: order.orderNumber,
         idempotencyKey: `cod-doorstep-${order.id}-${order.grandTotal}`,
         method: 'UPI_QR',
-        upiId: storeSettings.upiId,
-        payeeName: merchantPayeeName,
       }),
     })
       .then((r) => tryReadOptionalJson<{
@@ -199,7 +197,9 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
     setCheckingGateway(true);
     setError(null);
     try {
-      const res = await fetch(`/api/payments/status/${encodeURIComponent(qrIntent.gatewayOrderId)}`);
+      const res = await fetch(`/api/payments/status/${encodeURIComponent(qrIntent.gatewayOrderId)}`, {
+        headers: driverToken ? { 'x-driver-token': driverToken } : undefined,
+      });
       const data = await tryReadOptionalJson<{
         status?: string;
         transactionRef?: string | null;
@@ -261,6 +261,7 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
             ...(driverToken ? { 'x-driver-token': driverToken } : {}),
           },
           body: JSON.stringify({
+            orderId: order.id,
             gatewayOrderId: qrIntent?.gatewayOrderId,
             orderNumber: order.orderNumber,
             expectedAmount: exactAmount,
@@ -271,29 +272,20 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
             signature: !cleanUtr ? qrIntent?.demoSettlementToken?.signature : undefined,
           }),
         });
-        const ct = verifyRes.headers.get('content-type') || '';
-        if (ct.includes('application/json') && verifyRes.status !== 404 && verifyRes.status !== 405 && verifyRes.status < 500) {
-          const verifyData = await parseApiJsonResponse<{
-            verified?: boolean;
-            transactionRef?: string;
-            gatewayOrderId?: string;
-          }>(verifyRes, 'Could not confirm doorstep QR payment.');
-          if (!verifyRes.ok || !verifyData.verified) {
-            setError(verifyData.error || 'Could not confirm doorstep QR payment.');
-            return;
-          }
-          txRef = verifyData.transactionRef || '';
-          gatewayId = verifyData.gatewayOrderId || gatewayId;
-        } else {
-          txRef = cleanUtr
-            ? `UTR-${cleanUtr}`
-            : `QR-${order.orderNumber}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+        const verifyData = await parseApiJsonResponse<{
+          verified?: boolean;
+          transactionRef?: string;
+          gatewayOrderId?: string;
+        }>(verifyRes, 'Could not verify doorstep QR payment. Please check connection and retry.');
+        if (!verifyRes.ok || !verifyData.verified || !verifyData.transactionRef) {
+          setError(verifyData.error || 'Could not confirm doorstep QR payment. Enter the 12-digit UTR or collect Cash.');
+          return;
         }
+        txRef = verifyData.transactionRef;
+        gatewayId = verifyData.gatewayOrderId || gatewayId;
       } catch {
-        // Offline / local fallback if Express verification API is unreachable
-        txRef = cleanUtr
-          ? `UTR-${cleanUtr}`
-          : `QR-${order.orderNumber}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+        setError('Unable to reach server to verify doorstep UPI QR payment. Reconnect to the internet or collect Cash.');
+        return;
       }
 
       const done = await completeDeliveryOrder({

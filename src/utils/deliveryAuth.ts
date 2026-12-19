@@ -34,6 +34,7 @@ export interface DriverOrderView {
   collectedByDriverName?: string;
   collectedAt?: string;
   isCodCollectionDue: boolean;
+  deliverySlot?: string;
   status: OrderStatus;
   statusHistory: OrderStatusHistoryEntry[];
   assignedDriverId?: string;
@@ -158,38 +159,9 @@ export function sha256HexFallback(bytes: Uint8Array): string {
 }
 
 /**
- * Merges persisted or cloud staff records with seed staff so default delivery riders
- * are never lost if older Firestore staff collections omit them.
- */
-export function mergeStaffWithSeed(
-  incomingStaff: StaffMember[],
-  seedStaff: StaffMember[]
-): StaffMember[] {
-  if (incomingStaff.length === 0) return seedStaff;
-  const seedMap = new Map(seedStaff.map((s) => [s.id, s]));
-  const merged = incomingStaff.map((member) => {
-    const seed = seedMap.get(member.id);
-    if (!seed) {
-      return {
-        ...member,
-        email: (member.email || '').trim().toLowerCase(),
-      };
-    }
-    return {
-      ...seed,
-      ...member,
-      email: (member.email || seed.email).trim().toLowerCase(),
-      phone: member.phone || seed.phone,
-      pinHash: member.pinHash || seed.pinHash,
-    };
-  });
-  const presentIds = new Set(merged.map((s) => s.id));
-  return [...merged, ...seedStaff.filter((s) => !presentIds.has(s.id))];
-}
-
-/**
- * Computes a salted SHA-256 hex digest of a driver's mobile number + PIN
- * so plaintext PINs are never persisted or compared directly.
+ * Computes a salted PBKDF2-SHA256 digest of a driver's mobile number + PIN
+ * (100,000 iterations) so short numeric PINs are strongly resistant to brute force.
+ * Falls back to salted SHA-256 only on non-HTTPS origins lacking Web Crypto subtle.
  */
 export async function hashDriverPin(phone: string, pin: string): Promise<string> {
   const cleanPhone = normalizeIndianPhone(phone);
@@ -201,13 +173,63 @@ export async function hashDriverPin(phone: string, pin: string): Promise<string>
     return sha256HexFallback(encoded);
   }
   try {
-    const digest = await subtle.digest('SHA-256', encoded);
-    return Array.from(new Uint8Array(digest))
+    const saltBytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(saltBytes);
+    const keyMaterial = await subtle.importKey('raw', encoded, 'PBKDF2', false, ['deriveBits']);
+    const derived = await subtle.deriveBits(
+      { name: 'PBKDF2', salt: saltBytes, iterations: 100_000, hash: 'SHA-256' },
+      keyMaterial,
+      256
+    );
+    const saltHex = Array.from(saltBytes)
       .map((b) => b.toString(16).padStart(2, '0'))
       .join('');
+    const hashHex = Array.from(new Uint8Array(derived))
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join('');
+    return `pbkdf2-v1:${saltHex}:${hashHex}`;
   } catch {
     return sha256HexFallback(encoded);
   }
+}
+
+async function verifyDriverPinHash(phone: string, pin: string, storedHash: string): Promise<boolean> {
+  const cleanPhone = normalizeIndianPhone(phone);
+  const cleanPin = pin.trim();
+  const payload = `dhanlaxmi-driver-v1:${cleanPhone}:${cleanPin}`;
+  const encoded = new TextEncoder().encode(payload);
+  const subtle = globalThis.crypto?.subtle;
+
+  if (storedHash.startsWith('pbkdf2-v1:')) {
+    const parts = storedHash.split(':');
+    if (parts.length !== 3 || !subtle) return false;
+    const [, saltHex, expectedHex] = parts;
+    const saltPairs = saltHex.match(/.{2}/g);
+    if (!saltPairs) return false;
+    const saltBytes = new Uint8Array(saltPairs.map((h) => parseInt(h, 16)));
+    try {
+      const keyMaterial = await subtle.importKey('raw', encoded, 'PBKDF2', false, ['deriveBits']);
+      const derived = await subtle.deriveBits(
+        { name: 'PBKDF2', salt: saltBytes, iterations: 100_000, hash: 'SHA-256' },
+        keyMaterial,
+        256
+      );
+      const actualHex = Array.from(new Uint8Array(derived))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('');
+      return constantTimeStringEqual(actualHex, expectedHex);
+    } catch {
+      return false;
+    }
+  }
+
+  // Legacy SHA-256 verification for pre-seeded driver records
+  const legacyHash = subtle
+    ? Array.from(new Uint8Array(await subtle.digest('SHA-256', encoded)))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+    : sha256HexFallback(encoded);
+  return constantTimeStringEqual(legacyHash, storedHash);
 }
 
 function constantTimeStringEqual(a: string, b: string): boolean {
@@ -241,8 +263,8 @@ export async function verifyDriverPinCredentials(
     return { ok: false, error: 'Invalid delivery mobile number or PIN.' };
   }
 
-  const inputHash = await hashDriverPin(cleanPhone, cleanPin);
-  if (!constantTimeStringEqual(inputHash, candidate.pinHash)) {
+  const matched = await verifyDriverPinHash(cleanPhone, cleanPin, candidate.pinHash);
+  if (!matched) {
     return { ok: false, error: 'Invalid delivery mobile number or PIN.' };
   }
 
@@ -321,6 +343,7 @@ export function projectOrderForDriver(order: Order): DriverOrderView {
     collectedByDriverName: order.collectedByDriverName,
     collectedAt: order.collectedAt,
     isCodCollectionDue,
+    ...(order.deliverySlot ? { deliverySlot: order.deliverySlot } : {}),
     status: order.status,
     statusHistory: order.statusHistory,
     assignedDriverId: order.assignedDriverId,
@@ -397,6 +420,13 @@ export function computeDriverShiftSummary(
   let cashCollectedAmount = 0;
   let upiQrCollectedAmount = 0;
 
+  const todayKey = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+
   for (const order of driverOrders) {
     if (!order.assignedDriverId && order.status === 'Ready for Delivery') {
       pickupShelfCount += 1;
@@ -412,6 +442,14 @@ export function computeDriverShiftSummary(
     ) {
       activeAssignedCount += 1;
     } else if (order.status === 'Delivered') {
+      const completedIso = order.collectedAt || order.updatedAt;
+      const completedDayKey = new Intl.DateTimeFormat('en-CA', {
+        timeZone: 'Asia/Kolkata',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).format(new Date(completedIso));
+      if (completedDayKey !== todayKey) continue;
       completedCount += 1;
       if (order.paymentMethod === 'COD' && order.paymentStatus === 'paid') {
         if (order.codCollectionMethod === 'UPI_QR') {

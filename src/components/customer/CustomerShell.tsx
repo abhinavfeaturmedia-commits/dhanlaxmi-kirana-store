@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Bike,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -13,9 +12,7 @@ import {
   Phone,
   Search,
   ShoppingBag,
-  Store,
   User,
-  Wallet,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatINR } from '../../utils/pricing';
@@ -28,7 +25,7 @@ import { CheckoutFlow } from './CheckoutFlow';
 import { OrderTrackingView } from './OrderTrackingView';
 import { CustomerAccountView } from './CustomerAccountView';
 import { ProductDetailModal } from './ProductDetailModal';
-import { PhoneLoginDialog } from './PhoneLoginDialog';
+import { GoogleLoginDialog } from './GoogleLoginDialog';
 import { OfflineIndicator, PWAInstallButton } from '../PWAControls';
 import { ProductVisual } from '../ProductVisual';
 import { StoreLogo } from '../StoreLogo';
@@ -56,27 +53,28 @@ const VALID_CUSTOMER_TABS: ReadonlySet<CustomerTab> = new Set([
 function parseCustomerUrlState(defaultCatId: string): {
   tab: CustomerTab;
   catId: string;
+  q: string;
+  orderId: string | null;
+  productId: string | null;
 } {
-  if (typeof window === 'undefined') return { tab: 'home', catId: defaultCatId };
+  if (typeof window === 'undefined') {
+    return { tab: 'home', catId: defaultCatId, q: '', orderId: null, productId: null };
+  }
   const params = new URLSearchParams(window.location.search);
   const rawTab = params.get('tab') as CustomerTab | null;
   const tab = rawTab && VALID_CUSTOMER_TABS.has(rawTab) ? rawTab : 'home';
   const catId = params.get('cat') || defaultCatId;
-  return { tab, catId };
+  const q = params.get('q') || '';
+  const orderId = params.get('order') || null;
+  const productId = params.get('product') || null;
+  return { tab, catId, q, orderId, productId };
 }
 
-interface CustomerShellProps {
-  onSwitchToAdmin: () => void;
-  onSwitchToDelivery: () => void;
-}
-
-export const CustomerShell: React.FC<CustomerShellProps> = ({
-  onSwitchToAdmin,
-  onSwitchToDelivery,
-}) => {
+export const CustomerShell: React.FC = () => {
   const {
     user,
-    customerPhoneSession,
+    savedAddresses,
+    products,
     storeSettings,
     deliveryZones,
     selectedPincode,
@@ -84,7 +82,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
     cartSummary,
     categories,
     wishlistIds,
-    walletBalance,
     appearanceMode,
     toastMessage,
     showToast,
@@ -94,45 +91,69 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
   const [initialUrlState] = useState(() => parseCustomerUrlState(defaultCatId));
   const [tab, setTabState] = useState<CustomerTab>(initialUrlState.tab);
   const [selectedCategoryId, setSelectedCategoryIdState] = useState<string>(initialUrlState.catId);
-  const [searchQuery, setSearchQuery] = useState('');
+  const [searchQuery, setSearchQuery] = useState(initialUrlState.q);
   const [cartOpen, setCartOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [inspectedProduct, setInspectedProduct] = useState<Product | null>(null);
-  const [trackedOrderId, setTrackedOrderId] = useState<string | null>(null);
+  const [trackedOrderId, setTrackedOrderId] = useState<string | null>(initialUrlState.orderId);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [isStickyBarStuck, setIsStickyBarStuck] = useState(false);
+
+  useEffect(() => {
+    if (initialUrlState.productId && !inspectedProduct && products.length > 0) {
+      const found = products.find((p) => p.id === initialUrlState.productId);
+      if (found) setInspectedProduct(found);
+    }
+  }, [initialUrlState.productId, inspectedProduct, products]);
 
   const tabRef = useRef<CustomerTab>(tab);
   tabRef.current = tab;
 
-  const pushCustomerHistory = useCallback((nextTab: CustomerTab, catId?: string) => {
-    if (typeof window === 'undefined') return;
-    const params = new URLSearchParams();
-    if (nextTab !== 'home') params.set('tab', nextTab);
-    if (nextTab === 'categories' && catId) params.set('cat', catId);
-    const qs = params.toString();
-    const targetUrl = qs ? `/?${qs}` : '/';
-    if (window.location.pathname + window.location.search !== targetUrl) {
-      window.history.pushState({ tab: nextTab, catId }, '', targetUrl);
-    }
-  }, []);
+  const pushCustomerHistory = useCallback(
+    (
+      nextTab: CustomerTab,
+      opts?: { catId?: string; q?: string; orderId?: string | null; productId?: string | null; replace?: boolean }
+    ) => {
+      if (typeof window === 'undefined') return;
+      const params = new URLSearchParams();
+      if (nextTab !== 'home') params.set('tab', nextTab);
+      if (nextTab === 'categories' && opts?.catId) params.set('cat', opts.catId);
+      if (nextTab === 'search' && opts?.q?.trim()) params.set('q', opts.q.trim());
+      if (nextTab === 'orders' && opts?.orderId) params.set('order', opts.orderId);
+      if (opts?.productId) params.set('product', opts.productId);
+      const qs = params.toString();
+      const targetUrl = qs ? `/?${qs}` : '/';
+      if (window.location.pathname + window.location.search !== targetUrl) {
+        if (opts?.replace) {
+          window.history.replaceState({ tab: nextTab, ...opts }, '', targetUrl);
+        } else {
+          window.history.pushState({ tab: nextTab, ...opts }, '', targetUrl);
+        }
+      }
+    },
+    []
+  );
 
   const setTab = useCallback(
     (nextTab: CustomerTab) => {
       const prev = tabRef.current;
       setTabState(nextTab);
       if (nextTab !== prev) {
-        pushCustomerHistory(nextTab, selectedCategoryId);
+        pushCustomerHistory(nextTab, {
+          catId: selectedCategoryId,
+          q: nextTab === 'search' ? searchQuery : '',
+          orderId: nextTab === 'orders' ? trackedOrderId : null,
+        });
       }
     },
-    [pushCustomerHistory, selectedCategoryId]
+    [pushCustomerHistory, selectedCategoryId, searchQuery, trackedOrderId]
   );
 
   const setSelectedCategoryId = useCallback(
     (catId: string) => {
       setSelectedCategoryIdState(catId);
       if (tabRef.current === 'categories') {
-        pushCustomerHistory('categories', catId);
+        pushCustomerHistory('categories', { catId });
       }
     },
     [pushCustomerHistory]
@@ -143,10 +164,17 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
       const parsed = parseCustomerUrlState(defaultCatId);
       setTabState(parsed.tab);
       setSelectedCategoryIdState(parsed.catId);
+      setSearchQuery(parsed.q);
+      setTrackedOrderId(parsed.orderId);
+      if (parsed.productId) {
+        setInspectedProduct(products.find((p) => p.id === parsed.productId) || null);
+      } else {
+        setInspectedProduct(null);
+      }
     };
     window.addEventListener('popstate', onPop);
     return () => window.removeEventListener('popstate', onPop);
-  }, [defaultCatId]);
+  }, [defaultCatId, products]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = appearanceMode;
@@ -171,18 +199,21 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
 
   const activeZone =
     deliveryZones.find((z) => z.pincode === selectedPincode && z.active) || deliveryZones[0];
-  const isLoggedIn = Boolean(user || customerPhoneSession);
+  const isLoggedIn = Boolean(user);
+  const matchedSavedAddr = savedAddresses.find((a) => a.pincode === selectedPincode);
+  const deliveryLocationLabel = matchedSavedAddr?.label?.toUpperCase() || 'DELIVER TO';
 
   const handleOpenCategory = (catId: string) => {
     setSelectedCategoryIdState(catId);
     setTabState('categories');
-    pushCustomerHistory('categories', catId);
+    pushCustomerHistory('categories', { catId });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleTrackOrder = (orderId: string) => {
     setTrackedOrderId(orderId);
-    setTab('orders');
+    setTabState('orders');
+    pushCustomerHistory('orders', { orderId });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -262,7 +293,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 </span>
                 <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-neutral-900 max-w-full">
                   <MapPin className="w-3.5 h-3.5 text-[#0C831F] shrink-0" />
-                  <span className="font-extrabold">HOME</span>
+                  <span className="font-extrabold">{deliveryLocationLabel}</span>
                   <span className="text-neutral-700 truncate">
                     - {activeZone ? `${activeZone.areaName} (${activeZone.pincode})` : selectedPincode}
                   </span>
@@ -275,7 +306,7 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
               </button>
             </div>
 
-            {/* Right: Wallet Chip, Wishlist Chip, Account Avatar & Store Admin */}
+            {/* Right: Wishlist Chip & Account Avatar */}
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
@@ -289,16 +320,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     {wishlistIds.length}
                   </span>
                 )}
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setTab('account')}
-                aria-label="Dhanlaxmi Money balance"
-                className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-white/95 border border-black/[0.08] px-3 py-1.5 text-xs font-extrabold text-neutral-900 shadow-xs hover:border-[#0C831F] cursor-pointer"
-              >
-                <Wallet className="w-3.5 h-3.5 text-[#0C831F]" />
-                <span className="tabular-nums">{formatINR(walletBalance)}</span>
               </button>
 
               <button
@@ -415,21 +436,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     </button>
                   );
                 })}
-                <span className="w-px h-4 bg-neutral-200 mx-1" aria-hidden="true" />
-                <button
-                  type="button"
-                  onClick={onSwitchToDelivery}
-                  className="whitespace-nowrap rounded-full px-3 py-1.5 text-neutral-600 hover:bg-[#F0F9F1] hover:text-[#0C831F] cursor-pointer"
-                >
-                  Delivery
-                </button>
-                <button
-                  type="button"
-                  onClick={onSwitchToAdmin}
-                  className="whitespace-nowrap rounded-full px-3 py-1.5 text-neutral-500 hover:bg-neutral-100 hover:text-neutral-950 cursor-pointer"
-                >
-                  Store Admin
-                </button>
               </nav>
 
               {/* Desktop Emerald Cart CTA */}
@@ -517,8 +523,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
           {tab === 'account' && (
             <CustomerAccountView
               onTrackOrder={handleTrackOrder}
-              onOpenAdmin={onSwitchToAdmin}
-              onOpenDelivery={onSwitchToDelivery}
               onOpenWishlist={() => setTab('wishlist')}
               onOpenLogin={() => setLoginOpen(true)}
             />
@@ -578,24 +582,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     </span>
                   </div>
                 </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onSwitchToDelivery}
-                  className="inline-flex items-center gap-1.5 font-bold text-neutral-700 hover:text-[#0C831F] rounded-full px-3 py-1.5 hover:bg-[#F0F9F1] cursor-pointer"
-                >
-                  <Bike className="w-3.5 h-3.5 text-[#0C831F]" />
-                  Delivery Login
-                </button>
-                <button
-                  type="button"
-                  onClick={onSwitchToAdmin}
-                  className="inline-flex items-center gap-1.5 font-bold text-neutral-700 hover:text-[#0C831F] rounded-full px-3 py-1.5 hover:bg-[#F0F9F1] cursor-pointer"
-                >
-                  <Store className="w-3.5 h-3.5 text-[#0C831F]" />
-                  Owner Dashboard
-                </button>
               </div>
             </div>
           </div>
@@ -690,11 +676,9 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
           setTab('search');
         }}
       />
-      <PhoneLoginDialog
+      <GoogleLoginDialog
         open={loginOpen}
         onClose={() => setLoginOpen(false)}
-        onSwitchToDelivery={onSwitchToDelivery}
-        onSwitchToAdmin={onSwitchToAdmin}
       />
       <OfflineIndicator />
 

@@ -32,9 +32,28 @@ export const AdminInventory: React.FC = () => {
   );
 
   const valuation = useMemo(() => {
-    const costValue = activeProducts.reduce((s, p) => s + p.stockQty * p.purchasePrice, 0);
-    const retailValue = activeProducts.reduce((s, p) => s + p.stockQty * p.sellingPrice, 0);
-    const totalUnits = activeProducts.reduce((s, p) => s + p.stockQty, 0);
+    let costValue = 0;
+    let retailValue = 0;
+    let totalUnits = 0;
+    for (const p of activeProducts) {
+      if (p.variants && p.variants.length > 0) {
+        for (const v of p.variants) {
+          const qty = Math.max(0, v.stockQty || 0);
+          totalUnits += qty;
+          retailValue += qty * (v.sellingPrice || p.sellingPrice);
+          const estUnitCost =
+            p.sellingPrice > 0
+              ? ((v.sellingPrice || p.sellingPrice) / p.sellingPrice) * p.purchasePrice
+              : p.purchasePrice;
+          costValue += qty * estUnitCost;
+        }
+      } else {
+        const qty = Math.max(0, p.stockQty || 0);
+        totalUnits += qty;
+        retailValue += qty * p.sellingPrice;
+        costValue += qty * p.purchasePrice;
+      }
+    }
     return { costValue, retailValue, totalUnits };
   }, [activeProducts]);
 

@@ -6,10 +6,8 @@ import express from 'express';
 import dotenv from 'dotenv';
 import { createClient, type Client } from '@libsql/client';
 import { createServer as createViteServer } from 'vite';
-import { importLegacyJsonSnapshot } from './server/db/migrateFromJson.ts';
 import { ensureDatabaseReady } from './server/db/seedAndBootstrap.ts';
 import { TursoStoreService } from './server/db/tursoOrdersRepo.ts';
-import type { DurableStoreState } from './server/storeEngine.ts';
 import { createWorkerApp } from './src/worker/app.ts';
 import type { FirebaseAuthIdentity } from './src/worker/firebaseAuth.ts';
 import type { R2BucketLike, R2ObjectBodyLike, WorkerEnv } from './src/worker/types.ts';
@@ -103,34 +101,8 @@ export function createStoreApp(options?: CreateStoreAppOptions) {
     authToken: options?.dbAuthToken || process.env.TURSO_AUTH_TOKEN || undefined,
   });
 
-  // One-time import of legacy `.data/store-state.json` if present and DB not yet migrated
-  const legacyJsonPath =
-    options?.stateFilePath || path.resolve(process.cwd(), '.data', 'store-state.json');
-  let legacyImportPromise: Promise<void> | null = null;
   const ensureReadyWithMigration = async () => {
     await ensureDatabaseReady(dbClient);
-    if (!legacyImportPromise && fs.existsSync(legacyJsonPath)) {
-      legacyImportPromise = (async () => {
-        try {
-          const check = await dbClient.execute({
-            sql: `SELECT value FROM sync_meta WHERE key = 'legacy_json_imported' LIMIT 1`,
-            args: [],
-          });
-          if (check.rows.length > 0) return;
-          const parsed = JSON.parse(
-            fs.readFileSync(legacyJsonPath, 'utf8')
-          ) as Partial<DurableStoreState>;
-          await importLegacyJsonSnapshot(dbClient, parsed);
-          await dbClient.execute({
-            sql: `INSERT OR IGNORE INTO sync_meta (key, value, updated_at) VALUES ('legacy_json_imported', 'true', ?)`,
-            args: [new Date().toISOString()],
-          });
-        } catch (err) {
-          console.warn('Legacy store-state.json import skipped:', err);
-        }
-      })();
-    }
-    if (legacyImportPromise) await legacyImportPromise;
   };
 
   const mediaDir =

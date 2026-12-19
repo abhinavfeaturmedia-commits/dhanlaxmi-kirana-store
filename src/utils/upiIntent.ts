@@ -133,7 +133,6 @@ export interface PendingUpiRedirectState {
 }
 
 const PENDING_UPI_STORAGE_KEY = 'dhanlaxmi_kirana_pending_upi_redirect_v1';
-const LEGACY_PENDING_UPI_STORAGE_KEY = 'taazamart_pending_upi_redirect_v1';
 const PENDING_UPI_TTL_MS = 15 * 60 * 1000;
 
 export function savePendingUpiSession(state: PendingUpiRedirectState): void {
@@ -148,9 +147,7 @@ export function savePendingUpiSession(state: PendingUpiRedirectState): void {
 export function readPendingUpiSession(nowMs: number = Date.now()): PendingUpiRedirectState | null {
   try {
     if (typeof sessionStorage === 'undefined') return null;
-    const raw =
-      sessionStorage.getItem(PENDING_UPI_STORAGE_KEY) ??
-      sessionStorage.getItem(LEGACY_PENDING_UPI_STORAGE_KEY);
+    const raw = sessionStorage.getItem(PENDING_UPI_STORAGE_KEY);
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<PendingUpiRedirectState>;
     if (
@@ -163,7 +160,6 @@ export function readPendingUpiSession(nowMs: number = Date.now()): PendingUpiRed
     }
     if (nowMs - parsed.launchedAt > PENDING_UPI_TTL_MS) {
       sessionStorage.removeItem(PENDING_UPI_STORAGE_KEY);
-      sessionStorage.removeItem(LEGACY_PENDING_UPI_STORAGE_KEY);
       return null;
     }
     return parsed as PendingUpiRedirectState;
@@ -176,7 +172,6 @@ export function clearPendingUpiSession(): void {
   try {
     if (typeof sessionStorage === 'undefined') return;
     sessionStorage.removeItem(PENDING_UPI_STORAGE_KEY);
-    sessionStorage.removeItem(LEGACY_PENDING_UPI_STORAGE_KEY);
   } catch {
     // Ignore storage errors
   }

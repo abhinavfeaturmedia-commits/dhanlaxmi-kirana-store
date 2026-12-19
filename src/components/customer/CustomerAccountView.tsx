@@ -1,7 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   Award,
-  Bike,
   Bookmark,
   BookOpen,
   ChefHat,
@@ -23,11 +22,9 @@ import {
   Share2,
   ShoppingBag,
   SlidersHorizontal,
-  Store,
   Sun,
   Trash2,
   User as UserIcon,
-  Wallet,
   X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
@@ -45,8 +42,6 @@ import { AppleSwitch } from '../ui/AppleSwitch';
 
 interface CustomerAccountViewProps {
   onTrackOrder: (orderId: string) => void;
-  onOpenAdmin: () => void;
-  onOpenDelivery?: () => void;
   onOpenWishlist?: () => void;
   onOpenLogin?: () => void;
 }
@@ -55,7 +50,6 @@ type AccountSection =
   | 'orders'
   | 'addresses'
   | 'recipes'
-  | 'wallet'
   | 'payments'
   | 'rewards'
   | 'preferences'
@@ -65,7 +59,6 @@ const SECTION_TITLES: Record<AccountSection, string> = {
   orders: 'Your orders',
   addresses: 'Address book',
   recipes: 'Bookmarked recipes',
-  wallet: 'Dhanlaxmi Money',
   payments: 'Payment settings',
   rewards: 'Your collected rewards',
   preferences: 'Content preferences',
@@ -125,16 +118,13 @@ const ResponsiveDetailPane: React.FC<{
 
 export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
   onTrackOrder,
-  onOpenAdmin,
-  onOpenDelivery,
   onOpenWishlist,
   onOpenLogin,
 }) => {
   const {
     user,
-    customerPhoneSession,
     signInWithGoogle,
-    signOutCustomerSession,
+    signOutUser,
     savedAddresses,
     saveAddress,
     deleteAddress,
@@ -147,7 +137,6 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     setVegOnlyPreference,
     appearanceMode,
     setAppearanceMode,
-    walletBalance,
     totalLifetimeSavings,
     reorderFromOrder,
     addRecipeToCart,
@@ -199,8 +188,8 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
   const [addrError, setAddrError] = useState<string | null>(null);
   const [newAddr, setNewAddr] = useState({
     label: 'Home',
-    fullName: user?.displayName || customerPhoneSession?.name || '',
-    phone: customerPhoneSession?.phone || '',
+    fullName: user?.displayName || '',
+    phone: '',
     houseFlat: '',
     street: '',
     area: '',
@@ -249,22 +238,22 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     }
   };
 
-  const activeCoupons = coupons.filter((c) => c.active);
+  const activeCoupons = coupons.filter(
+    (c) => c.active && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now())
+  );
   const bookmarkedRecipesList = useMemo(
     () => recipes.filter((r) => bookmarkedRecipeIds.includes(r.id)),
     [recipes, bookmarkedRecipeIds]
   );
 
   const customerOrders = useMemo(
-    () => getCustomerVisibleOrders(orders, SEED_ORDERS, user?.uid, customerPhoneSession?.phone),
-    [orders, user?.uid, customerPhoneSession?.phone]
+    () => getCustomerVisibleOrders(orders, SEED_ORDERS, user?.uid, null),
+    [orders, user?.uid]
   );
 
-  const primaryPhoneOrEmail = customerPhoneSession?.phone
-    ? `+91 ${customerPhoneSession.phone}`
-    : user?.email || 'Kolhapur Shopper · Tap Log in below to sync orders';
+  const primaryPhoneOrEmail = user?.email || 'Kolhapur Shopper · Sign in with Google to sync orders';
 
-  const isSignedIn = Boolean(user || customerPhoneSession);
+  const isSignedIn = Boolean(user);
 
   return (
     <div className="max-w-5xl mx-auto pb-8 space-y-4">
@@ -289,8 +278,8 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
           )}
         </div>
 
-        {/* 3-Tile Quick-Action Bento Strip (80/20 Reasons Users Open Account) */}
-        <div className="grid grid-cols-3 gap-2.5 p-3.5 bg-[#F4F6FB]">
+        {/* 2-Tile Quick-Action Bento Strip */}
+        <div className="grid grid-cols-2 gap-2.5 p-3.5 bg-[#F4F6FB]">
           <button
             type="button"
             onClick={() => openSection('orders')}
@@ -304,22 +293,6 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
             <span className="block text-xs font-extrabold">Your orders</span>
             <span className="block text-[10px] text-neutral-500 mt-0.5">
               {customerOrders.length} orders
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => openSection('wallet')}
-            className={`rounded-2xl border p-3 text-center transition-colors cursor-pointer ${
-              activeSection === 'wallet'
-                ? 'bg-[#F0F9F1] border-[#0C831F] text-[#0C831F]'
-                : 'bg-white border-[#EAECEF] text-neutral-800 hover:border-[#0C831F]/40'
-            }`}
-          >
-            <Wallet className="w-5 h-5 mx-auto mb-1 text-[#0C831F]" />
-            <span className="block text-xs font-extrabold">Dhanlaxmi Money</span>
-            <span className="block text-[10px] text-neutral-500 mt-0.5 tabular-nums">
-              {formatINR(walletBalance)}
             </span>
           </button>
 
@@ -470,7 +443,7 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
             </div>
           </div>
 
-          {/* Group 3: Other Information & Owner Access */}
+          {/* Group 3: Other Information */}
           <div className="bg-white rounded-2xl border border-[#EAECEF] overflow-hidden">
             <p className="px-4 pt-3 pb-1 text-xs font-extrabold text-neutral-950">Other Information</p>
             <div className="divide-y divide-[#F1F3F7]">
@@ -485,40 +458,14 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                 </span>
                 <ChevronRight className="w-4 h-4 text-neutral-400" />
               </button>
-
-              {onOpenDelivery && (
-                <button
-                  type="button"
-                  onClick={onOpenDelivery}
-                  className="w-full px-4 py-3 flex items-center justify-between text-left text-xs font-semibold text-neutral-800 hover:bg-neutral-50 cursor-pointer"
-                >
-                  <span className="inline-flex items-center gap-3">
-                    <Bike className="w-4 h-4 text-[#0C831F]" />
-                    Delivery Partner Login
-                  </span>
-                  <ChevronRight className="w-4 h-4 text-neutral-400" />
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={onOpenAdmin}
-                className="w-full px-4 py-3 flex items-center justify-between text-left text-xs font-semibold text-neutral-800 hover:bg-neutral-50 cursor-pointer"
-              >
-                <span className="inline-flex items-center gap-3">
-                  <Store className="w-4 h-4 text-[#0C831F]" />
-                  Store Owner Dashboard
-                </span>
-                <ChevronRight className="w-4 h-4 text-neutral-400" />
-              </button>
             </div>
           </div>
 
-          {/* Auth Button Card */}
+          {/* Auth Button Card (One-Click Google Login Only) */}
           {isSignedIn ? (
             <button
               type="button"
-              onClick={() => void signOutCustomerSession()}
+              onClick={() => void signOutUser()}
               className="w-full bg-white rounded-2xl border border-[#EAECEF] px-4 py-3 flex items-center justify-between text-xs font-extrabold text-neutral-900 hover:bg-red-50/40 cursor-pointer"
             >
               <span className="inline-flex items-center gap-2.5">
@@ -528,25 +475,17 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
               <ChevronRight className="w-4 h-4 text-neutral-400" />
             </button>
           ) : (
-            <div className="space-y-2">
-              {onOpenLogin && (
-                <button
-                  type="button"
-                  onClick={onOpenLogin}
-                  className="blinkit-btn-primary w-full rounded-2xl px-4 py-3 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <LogIn className="w-4 h-4" />
-                  Log in with +91 Mobile
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void signInWithGoogle()}
-                className="w-full bg-white rounded-2xl border border-[#EAECEF] px-4 py-2.5 text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer"
-              >
-                Or sign in with Google
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                if (onOpenLogin) onOpenLogin();
+                else void signInWithGoogle();
+              }}
+              className="blinkit-btn-primary w-full rounded-2xl px-4 py-3 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <LogIn className="w-4 h-4" />
+              Continue with Google
+            </button>
           )}
 
           <p className="text-center text-[11px] font-bold text-neutral-400 pt-1">
@@ -654,30 +593,6 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                   accent="green"
                   labelPosition="left"
                 />
-              </div>
-            </section>
-          )}
-
-          {/* DHANLAXMI MONEY / WALLET */}
-          {activeSection === 'wallet' && (
-            <section className="bg-white rounded-3xl border border-[#EAECEF] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <h2 className="text-base font-extrabold text-neutral-950">Dhanlaxmi Money</h2>
-                  <p className="text-xs text-neutral-500">
-                    Store cashback, instant refunds &amp; lifetime savings summary
-                  </p>
-                </div>
-                <span className="rounded-2xl bg-[#F0F9F1] border border-[#0C831F]/25 px-4 py-2 text-base font-extrabold text-[#0C831F] tabular-nums">
-                  {formatINR(walletBalance)}
-                </span>
-              </div>
-              <div className="rounded-2xl bg-[#F0F9F1] border border-[#0C831F]/25 p-3.5 text-xs text-neutral-700 leading-relaxed">
-                Store credit refunds and promotional cashback land in your wallet automatically and can be applied with 1 tap at Checkout.
-              </div>
-              <div className="rounded-2xl bg-[#EFF6FF] p-4 flex items-center justify-between text-xs text-[#2563EB] font-extrabold">
-                <span>Total lifetime savings from MRP &amp; coupons</span>
-                <span className="text-sm tabular-nums">{formatINR(totalLifetimeSavings)}</span>
               </div>
             </section>
           )}

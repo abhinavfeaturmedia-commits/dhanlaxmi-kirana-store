@@ -9,7 +9,6 @@ import {
   computeDriverShiftSummary,
   getDriverVisibleOrders,
   hashDriverPin,
-  mergeStaffWithSeed,
   projectOrderForDriver,
   sha256HexFallback,
   verifyDriverPinCredentials,
@@ -18,19 +17,41 @@ import { SEED_ORDERS, SEED_STAFF } from '../data/seedCatalog';
 import type { Order, StaffMember } from '../types/commerce';
 
 test('hashDriverPin and verifyDriverPinCredentials verify active delivery drivers securely', async () => {
-  const okRes = await verifyDriverPinCredentials(SEED_STAFF, '9822011223', '1234');
+  // Client seed staff intentionally strips driver pinHash values; attach hashed PINs like the server does
+  const staffWithHashes: StaffMember[] = await Promise.all(
+    SEED_STAFF.map(async (s) => {
+      if (s.id === 'staff-drv-1') return { ...s, pinHash: await hashDriverPin('9822011223', '1234') };
+      if (s.id === 'staff-drv-2') {
+        const legacyHash = sha256HexFallback(new TextEncoder().encode('dhanlaxmi-driver-v1:9823044556:5678'));
+        return { ...s, pinHash: legacyHash };
+      }
+      return s;
+    })
+  );
+
+  // Confirm PBKDF2 format with per-call random salt
+  const drv1Hash = staffWithHashes.find((s) => s.id === 'staff-drv-1')!.pinHash!;
+  assert.ok(drv1Hash.startsWith('pbkdf2-v1:'));
+  const drv1HashSecond = await hashDriverPin('9822011223', '1234');
+  assert.notEqual(drv1Hash, drv1HashSecond);
+
+  // Confirm client SEED_STAFF never bundles raw driver pinHash values
+  assert.equal(SEED_STAFF.find((s) => s.id === 'staff-drv-1')?.pinHash, undefined);
+  assert.equal(SEED_STAFF.find((s) => s.id === 'staff-drv-2')?.pinHash, undefined);
+
+  const okRes = await verifyDriverPinCredentials(staffWithHashes, '9822011223', '1234');
   assert.equal(okRes.ok, true);
   if (okRes.ok) {
     assert.equal(okRes.driver.id, 'staff-drv-1');
     assert.equal(okRes.driver.name, 'Kiran Patil');
   }
 
-  // Supports +91 prefix normalization
-  const prefixRes = await verifyDriverPinCredentials(SEED_STAFF, '+91 9823044556', '5678');
+  // Supports +91 prefix normalization and legacy SHA-256 verification fallback
+  const prefixRes = await verifyDriverPinCredentials(staffWithHashes, '+91 9823044556', '5678');
   assert.equal(prefixRes.ok, true);
 
   // Rejects wrong PIN
-  const wrongPin = await verifyDriverPinCredentials(SEED_STAFF, '9822011223', '9999');
+  const wrongPin = await verifyDriverPinCredentials(staffWithHashes, '9822011223', '9999');
   assert.equal(wrongPin.ok, false);
 
   // Rejects non-driver staff roles even if they somehow had a pinHash
@@ -45,7 +66,7 @@ test('hashDriverPin and verifyDriverPinCredentials verify active delivery driver
   assert.equal(nonDriver.ok, false);
 
   // Rejects suspended driver
-  const suspendedStaff: StaffMember[] = SEED_STAFF.map((s) =>
+  const suspendedStaff: StaffMember[] = staffWithHashes.map((s) =>
     s.id === 'staff-drv-1' ? { ...s, active: false } : s
   );
   const suspendedRes = await verifyDriverPinCredentials(suspendedStaff, '9822011223', '1234');
@@ -95,16 +116,18 @@ test('getDriverVisibleOrders strictly isolates orders by assignment and pickup r
   assert.equal(ids.includes('ord-cancelled-drv'), false);
 });
 
-test('projectOrderForDriver omits internal store accounting fields and flags COD due accurately', () => {
+test('projectOrderForDriver omits internal store accounting fields, copies deliverySlot, and flags COD due accurately', () => {
   const codOrder: Order = {
     ...SEED_ORDERS[1],
     status: 'Out for Delivery',
+    deliverySlot: 'Tomorrow, 9 AM - 12 PM',
     assignedDriverId: 'staff-drv-1',
     assignedDriverName: 'Kiran Patil',
   };
   const codView = projectOrderForDriver(codOrder);
   assert.equal(codView.isCodCollectionDue, true);
   assert.equal(codView.amountToCollect, 470);
+  assert.equal(codView.deliverySlot, 'Tomorrow, 9 AM - 12 PM');
   assert.equal(codView.bagItems.length, 2);
   assert.equal('mrpTotal' in codView, false);
   assert.equal('discountTotal' in codView, false);
@@ -138,7 +161,9 @@ test('driver status transitions enforce claim, dispatch, and COD collection chec
   assert.equal(otherDriverCheck.allowed, false);
 });
 
-test('computeDriverShiftSummary separates driver Cash vs UPI QR COD collections accurately', () => {
+test('computeDriverShiftSummary separates today IST Cash vs UPI QR COD collections accurately', () => {
+  const nowIso = new Date().toISOString();
+  const yesterdayIso = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
   const cashDelivered = projectOrderForDriver({
     ...SEED_ORDERS[1],
     id: 'ord-cash-done',
@@ -148,6 +173,8 @@ test('computeDriverShiftSummary separates driver Cash vs UPI QR COD collections 
     codCollectionMethod: 'CASH',
     assignedDriverId: 'staff-drv-1',
     grandTotal: 470,
+    collectedAt: nowIso,
+    updatedAt: nowIso,
   });
   const qrDelivered = projectOrderForDriver({
     ...SEED_ORDERS[1],
@@ -158,10 +185,27 @@ test('computeDriverShiftSummary separates driver Cash vs UPI QR COD collections 
     codCollectionMethod: 'UPI_QR',
     assignedDriverId: 'staff-drv-1',
     grandTotal: 325.5,
+    collectedAt: nowIso,
+    updatedAt: nowIso,
+  });
+  const oldDelivered = projectOrderForDriver({
+    ...SEED_ORDERS[1],
+    id: 'ord-old-done',
+    status: 'Delivered',
+    paymentMethod: 'COD',
+    paymentStatus: 'paid',
+    codCollectionMethod: 'CASH',
+    assignedDriverId: 'staff-drv-1',
+    grandTotal: 999,
+    collectedAt: yesterdayIso,
+    updatedAt: yesterdayIso,
   });
   const activeUpi = projectOrderForDriver(SEED_ORDERS[0]); // assigned to staff-drv-1, Out for Delivery
 
-  const summary = computeDriverShiftSummary([cashDelivered, qrDelivered, activeUpi], 'staff-drv-1');
+  const summary = computeDriverShiftSummary(
+    [cashDelivered, qrDelivered, oldDelivered, activeUpi],
+    'staff-drv-1'
+  );
   assert.equal(summary.activeAssignedCount, 1);
   assert.equal(summary.completedCount, 2);
   assert.equal(summary.cashCollectedAmount, 470);
@@ -169,28 +213,9 @@ test('computeDriverShiftSummary separates driver Cash vs UPI QR COD collections 
   assert.equal(summary.totalCodCollected, 795.5);
 });
 
-test('sha256HexFallback matches Web Crypto hashDriverPin identically for non-HTTPS fallback', async () => {
-  const webCryptoDigest = await hashDriverPin('9822011223', '1234');
+test('sha256HexFallback produces deterministic legacy SHA-256 digest', () => {
   const pureJsDigest = sha256HexFallback(new TextEncoder().encode('dhanlaxmi-driver-v1:9822011223:1234'));
-  assert.equal(pureJsDigest, webCryptoDigest);
-  assert.equal(pureJsDigest, SEED_STAFF.find((s) => s.id === 'staff-drv-1')?.pinHash);
-});
-
-test('mergeStaffWithSeed preserves built-in delivery drivers when older cloud snapshots omit them', () => {
-  const olderCloudStaff = SEED_STAFF.filter((s) => s.role !== 'delivery_driver');
-  const merged = mergeStaffWithSeed(olderCloudStaff, SEED_STAFF);
-  assert.ok(merged.some((s) => s.id === 'staff-drv-1'));
-  assert.ok(merged.some((s) => s.id === 'staff-drv-2'));
-
-  // Respects owner suspension override on a seeded driver
-  const seededDriver = SEED_STAFF.find((s) => s.id === 'staff-drv-1')!;
-  const suspendedCloud: StaffMember[] = [
-    ...olderCloudStaff,
-    { ...seededDriver, active: false },
-  ];
-  const mergedWithOverride = mergeStaffWithSeed(suspendedCloud, SEED_STAFF);
-  const kiran = mergedWithOverride.find((s) => s.id === 'staff-drv-1');
-  assert.equal(kiran?.active, false);
+  assert.equal(pureJsDigest, '6d7b3146784fde8bdf4ef45962424331ebd94d99665cf6f6cb29db9b2e637576');
 });
 
 test('driver unclaim and failed-attempt checks guard order ownership cleanly', () => {

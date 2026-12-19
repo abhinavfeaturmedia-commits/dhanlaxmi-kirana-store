@@ -307,6 +307,8 @@ CREATE TABLE IF NOT EXISTS payment_intents (
   transaction_ref TEXT,
   upi_uri TEXT NOT NULL,
   upi_app_uris_json TEXT NOT NULL,
+  owner_uid TEXT,
+  order_draft_json TEXT,
   created_at TEXT NOT NULL
 );
 

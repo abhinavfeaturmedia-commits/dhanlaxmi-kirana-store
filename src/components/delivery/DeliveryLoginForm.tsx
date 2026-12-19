@@ -243,27 +243,8 @@ export const DeliveryLoginForm: React.FC<DeliveryLoginFormProps> = ({
         </button>
       </form>
 
-      {/* Quick Demo Rider Fill & Driver Google Sign-In */}
+      {/* Driver Google Sign-In */}
       <div className="space-y-2 pt-1">
-        <div className="rounded-xl border border-emerald-200/80 bg-[#F0F9F1] px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-          <div className="text-neutral-700">
-            <span className="font-extrabold text-neutral-950">Demo Rider:</span>{' '}
-            <span className="font-mono-num">9822011223</span> · PIN{' '}
-            <span className="font-mono-num font-bold">1234</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              setPhone('9822011223');
-              setPin('1234');
-              setServerError(null);
-            }}
-            className="rounded-lg bg-white border border-[#0C831F]/30 px-2.5 py-1 font-extrabold text-[#0C831F] hover:bg-emerald-50 cursor-pointer"
-          >
-            Fill Demo Rider
-          </button>
-        </div>
-
         <button
           type="button"
           disabled={googleSubmitting}

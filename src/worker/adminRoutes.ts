@@ -323,7 +323,12 @@ export function registerAdminRoutes(
       note,
       actor: auth.actor,
     });
-    if (!result.ok) return c.json({ error: result.error }, result.statusCode as 400);
+    if (!result.ok) {
+      return c.json(
+        { error: 'error' in result ? result.error : 'Unable to update order status.' },
+        result.statusCode as 400
+      );
+    }
     return c.json({ order: result.order, updatedProducts: result.updatedProducts });
   });
 
@@ -334,7 +339,12 @@ export function registerAdminRoutes(
     const { driverId } = (await c.req.json()) as { driverId?: string };
     if (!driverId) return c.json({ error: 'driverId is required.' }, 400);
     const result = await service.assignOrderDriver(c.req.param('orderId'), driverId, auth.actor);
-    if (!result.ok) return c.json({ error: result.error }, result.statusCode as 400);
+    if (!result.ok) {
+      return c.json(
+        { error: 'error' in result ? result.error : 'Unable to assign delivery partner.' },
+        result.statusCode as 400
+      );
+    }
     return c.json({ order: result.order });
   });
 
@@ -345,7 +355,12 @@ export function registerAdminRoutes(
     const { address } = (await c.req.json()) as { address?: DeliveryAddress };
     if (!address) return c.json({ error: 'address payload is required.' }, 400);
     const result = await service.updateOrderAddress(c.req.param('orderId'), address, auth.actor);
-    if (!result.ok) return c.json({ error: result.error }, result.statusCode as 400);
+    if (!result.ok) {
+      return c.json(
+        { error: 'error' in result ? result.error : 'Unable to update delivery address.' },
+        result.statusCode as 400
+      );
+    }
     return c.json({ order: result.order });
   });
 
@@ -363,7 +378,12 @@ export function registerAdminRoutes(
       actor: auth.actor,
       reason,
     });
-    if (!result.ok) return c.json({ error: result.error }, result.statusCode as 400);
+    if (!result.ok) {
+      return c.json(
+        { error: 'error' in result ? result.error : 'Unable to verify payment.' },
+        result.statusCode as 400
+      );
+    }
     return c.json({
       order: result.order,
       payment: result.payment,
@@ -380,18 +400,21 @@ export function registerAdminRoutes(
       amount?: number;
       reason?: string;
       cancelAndRestock?: boolean;
-      creditToWallet?: boolean;
     };
     if (!body?.orderId) return c.json({ error: 'orderId is required.' }, 400);
     const result = await service.processRefund({
       orderId: body.orderId,
       amount: Number(body.amount),
-      reason: String(body.reason || 'Order refund'),
+      reason: String(body.reason || 'Bank refund'),
       cancelAndRestock: Boolean(body.cancelAndRestock),
-      creditToWallet: Boolean(body.creditToWallet),
       actor: auth.actor,
     });
-    if (!result.ok) return c.json({ error: result.error }, result.statusCode as 400);
+    if (!result.ok) {
+      return c.json(
+        { error: 'error' in result ? result.error : 'Unable to process bank refund.' },
+        result.statusCode as 400
+      );
+    }
     return c.json({
       refund: result.refund,
       order: result.order,

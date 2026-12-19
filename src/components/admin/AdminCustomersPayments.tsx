@@ -58,7 +58,7 @@ export const AdminCustomers: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [fetchAdminCustomersPage, debouncedSearch, page, syncVersions.ordersVersion, customers]);
+  }, [fetchAdminCustomersPage, debouncedSearch, page, syncVersions.ordersVersion]);
 
   useEffect(() => {
     if (!selected) {
@@ -331,7 +331,7 @@ export const AdminPayments: React.FC = () => {
     return () => {
       active = false;
     };
-  }, [fetchAdminPaymentsPage, methodFilter, statusFilter, page, syncVersions.ordersVersion, payments]);
+  }, [fetchAdminPaymentsPage, methodFilter, statusFilter, page, syncVersions.ordersVersion]);
 
   const localFiltered = useMemo(() => {
     return payments.filter((p) => {

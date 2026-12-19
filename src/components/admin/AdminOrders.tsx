@@ -94,7 +94,6 @@ export const AdminOrders: React.FC = () => {
     debouncedSearch,
     page,
     syncVersions.ordersVersion,
-    orders,
   ]);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
@@ -103,7 +102,6 @@ export const AdminOrders: React.FC = () => {
     amount: string;
     reason: string;
     cancelAndRestock: boolean;
-    creditToWallet: boolean;
     error?: string | null;
     submitting?: boolean;
   } | null>(null);
@@ -455,7 +453,7 @@ export const AdminOrders: React.FC = () => {
                         size="sm"
                         className="flex-1 min-h-[38px]"
                         options={activeDrivers.map((d) => ({
-                          value: d.id,
+                          value: d.firebaseUid || d.id,
                           label: d.phone ? `${d.name} (+91 ${d.phone})` : d.name,
                         }))}
                       />
@@ -539,7 +537,8 @@ export const AdminOrders: React.FC = () => {
                       Cancel Order
                     </button>
                   )}
-                  {activeOrder.paymentStatus === 'paid' &&
+                  {(activeOrder.paymentStatus === 'paid' ||
+                    activeOrder.paymentStatus === 'refund_pending') &&
                     Math.max(0, activeOrder.grandTotal - (activeOrder.refundedAmount || 0)) > 0 && (
                     <button
                       type="button"
@@ -553,9 +552,8 @@ export const AdminOrders: React.FC = () => {
                         setRefundDialogState({
                           order: activeOrder,
                           amount: String(maxRefundable),
-                          reason: `Refund for #${activeOrder.orderNumber}`,
+                          reason: `Bank refund for #${activeOrder.orderNumber}`,
                           cancelAndRestock: activeOrder.status !== 'Delivered' && activeOrder.status !== 'Cancelled',
-                          creditToWallet: false,
                           error: null,
                           submitting: false,
                         });
@@ -563,7 +561,9 @@ export const AdminOrders: React.FC = () => {
                       className="apple-btn inline-flex items-center gap-1.5 rounded-full border border-amber-300 bg-amber-50 px-3.5 py-1.5 font-semibold text-amber-800 hover:bg-amber-100 cursor-pointer"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
-                      Initiate Refund
+                      {activeOrder.paymentStatus === 'refund_pending'
+                        ? 'Complete Bank Refund'
+                        : 'Initiate Bank Refund'}
                     </button>
                   )}
                   <a
@@ -735,12 +735,6 @@ export const AdminOrders: React.FC = () => {
                   <span>{formatINR(invoiceOrder.riderTip)}</span>
                 </div>
               ) : null}
-              {invoiceOrder.walletUsed ? (
-                <div className="flex justify-between text-[#16A34A] font-medium">
-                  <span>Wallet Credit Used</span>
-                  <span>-{formatINR(invoiceOrder.walletUsed)}</span>
-                </div>
-              ) : null}
               <div className="flex justify-between font-bold text-sm pt-2 border-t border-neutral-200/80">
                 <span>Total ({invoiceOrder.paymentMethod.replace('_', ' ')})</span>
                 <span>{formatINR(invoiceOrder.grandTotal)}</span>
@@ -803,7 +797,6 @@ export const AdminOrders: React.FC = () => {
                   refundDialogState.reason.trim() || `Refund for #${refundDialogState.order.orderNumber}`,
                   {
                     cancelAndRestock: refundDialogState.cancelAndRestock,
-                    creditToWallet: refundDialogState.creditToWallet,
                   }
                 );
                 setRefundDialogState(null);
@@ -901,19 +894,9 @@ export const AdminOrders: React.FC = () => {
                 />
                 <span>Also cancel order &amp; restock inventory</span>
               </label>
-              <label className="flex items-center gap-2 font-semibold text-neutral-800 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={refundDialogState.creditToWallet}
-                  onChange={(e) =>
-                    setRefundDialogState((prev) =>
-                      prev ? { ...prev, creditToWallet: e.target.checked } : prev
-                    )
-                  }
-                  className="accent-[#0C831F]"
-                />
-                <span>Instant credit to Customer Store Wallet (instead of gateway refund)</span>
-              </label>
+              <p className="text-[11px] text-neutral-600">
+                Refunds are issued back to the customer&apos;s bank account (via Razorpay when live, or recorded as bank refund settled for manual UPI).
+              </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-1">

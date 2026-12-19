@@ -15,12 +15,16 @@ const DeliveryShell = lazy(() =>
   import('./components/delivery/DeliveryShell').then((m) => ({ default: m.DeliveryShell }))
 );
 
-function getInitialInterface(): 'customer' | 'admin' | 'delivery' {
+function getInitialInterface(): 'customer' | 'admin' | 'rider' {
   if (typeof window === 'undefined') return 'customer';
   const path = window.location.pathname.toLowerCase();
   const params = new URLSearchParams(window.location.search);
+  if (path.startsWith('/rider') || params.get('view') === 'rider') {
+    return 'rider';
+  }
   if (path.startsWith('/delivery') || params.get('view') === 'delivery') {
-    return 'delivery';
+    window.history.replaceState({}, '', '/rider');
+    return 'rider';
   }
   if (path.startsWith('/admin') || params.get('view') === 'admin') {
     return 'admin';
@@ -29,7 +33,7 @@ function getInitialInterface(): 'customer' | 'admin' | 'delivery' {
 }
 
 export default function App() {
-  const [activeInterface, setActiveInterface] = useState<'customer' | 'admin' | 'delivery'>(
+  const [activeInterface, setActiveInterface] = useState<'customer' | 'admin' | 'rider'>(
     getInitialInterface
   );
 
@@ -39,9 +43,9 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const switchMode = (mode: 'customer' | 'admin' | 'delivery') => {
+  const switchMode = (mode: 'customer' | 'admin' | 'rider') => {
     setActiveInterface(mode);
-    const nextUrl = mode === 'admin' ? '/admin' : mode === 'delivery' ? '/delivery' : '/';
+    const nextUrl = mode === 'admin' ? '/admin' : mode === 'rider' ? '/rider' : '/';
     window.history.pushState({}, '', nextUrl);
     window.scrollTo({ top: 0 });
   };
@@ -49,7 +53,7 @@ export default function App() {
   return (
     <ErrorBoundary>
       <StoreProvider>
-        {activeInterface === 'delivery' ? (
+        {activeInterface === 'rider' ? (
           <Suspense
             fallback={
               <div className="min-h-dvh flex items-center justify-center bg-[#F4F6FB] text-sm font-bold text-neutral-600">
@@ -67,16 +71,10 @@ export default function App() {
               </div>
             }
           >
-            <AdminShell
-              onSwitchToStorefront={() => switchMode('customer')}
-              onSwitchToDelivery={() => switchMode('delivery')}
-            />
+            <AdminShell onSwitchToStorefront={() => switchMode('customer')} />
           </Suspense>
         ) : (
-          <CustomerShell
-            onSwitchToAdmin={() => switchMode('admin')}
-            onSwitchToDelivery={() => switchMode('delivery')}
-          />
+          <CustomerShell />
         )}
       </StoreProvider>
     </ErrorBoundary>

@@ -50,6 +50,7 @@ export async function ensureDatabaseReady(db: Client): Promise<void> {
       }
     }
 
+    await ensureIncrementalMigrations(db);
     await seedDatabaseIfEmpty(db);
   })();
 
@@ -59,6 +60,25 @@ export async function ensureDatabaseReady(db: Client): Promise<void> {
   } catch (err) {
     initPromises.delete(db);
     throw err;
+  }
+}
+
+async function ensureIncrementalMigrations(db: Client): Promise<void> {
+  const alterStatements = [
+    `ALTER TABLE payment_intents ADD COLUMN owner_uid TEXT`,
+    `ALTER TABLE payment_intents ADD COLUMN order_draft_json TEXT`,
+    `ALTER TABLE coupons ADD COLUMN usage_limit INTEGER`,
+    `ALTER TABLE coupons ADD COLUMN per_user_limit INTEGER`,
+  ];
+  for (const sql of alterStatements) {
+    try {
+      await db.execute(sql);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : String(err).toLowerCase();
+      if (!msg.includes('duplicate column') && !msg.includes('already exists')) {
+        console.warn('Incremental migration skipped:', sql, msg);
+      }
+    }
   }
 }
 
@@ -202,7 +222,13 @@ async function seedDatabaseIfEmpty(db: Client): Promise<void> {
     args: [JSON.stringify(SEED_STORE_SETTINGS), SEED_STORE_SETTINGS.updatedAt || now],
   });
 
+  const SERVER_SEED_DRIVER_PIN_HASHES: Record<string, string> = {
+    'staff-drv-1': '6d7b3146784fde8bdf4ef45962424331ebd94d99665cf6f6cb29db9b2e637576',
+    'staff-drv-2': '60730820f9b7cd84f65cbad45b039c6dfeaf7efe97469e8fb3d2f127d35bca3a',
+  };
+
   for (const s of SEED_STAFF) {
+    const resolvedPinHash = s.pinHash || SERVER_SEED_DRIVER_PIN_HASHES[s.id] || null;
     statements.push({
       sql: `INSERT OR IGNORE INTO staff (id, firebase_uid, email, name, phone, pin_hash, role, active, created_at, updated_at)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -212,7 +238,7 @@ async function seedDatabaseIfEmpty(db: Client): Promise<void> {
         s.email.toLowerCase(),
         s.name,
         s.phone || null,
-        s.pinHash || null,
+        resolvedPinHash,
         s.role,
         s.active ? 1 : 0,
         s.createdAt,
@@ -234,7 +260,7 @@ async function seedDatabaseIfEmpty(db: Client): Promise<void> {
         JSON.stringify(cust.addresses || []),
         cust.totalOrders,
         cust.totalSpent,
-        cust.walletBalance ?? 0,
+        0,
         cust.lastOrderAt || null,
         buildCustomerSearchText(cust),
         cust.createdAt,
@@ -270,8 +296,8 @@ async function seedDatabaseIfEmpty(db: Client): Promise<void> {
         o.deliveryFee,
         o.taxTotal,
         o.riderTip ?? null,
-        o.walletUsed ?? null,
-        o.refundedAmount ?? null,
+        0,
+        o.refundedAmount ?? 0,
         o.grandTotal,
         o.paymentMethod,
         o.paymentStatus,

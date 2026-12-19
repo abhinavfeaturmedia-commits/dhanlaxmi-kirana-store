@@ -9,7 +9,13 @@ export type OrderStatus =
   | 'Cancelled';
 
 export type PaymentMethod = 'UPI' | 'UPI_QR' | 'COD';
-export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'refunded' | 'cod_pending';
+export type PaymentStatus =
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'refund_pending'
+  | 'refunded'
+  | 'cod_pending';
 export type PaymentRecordStatus = 'pending' | 'success' | 'failed' | 'refunded';
 export type StaffRole =
   | 'owner'
@@ -147,6 +153,7 @@ export interface OrderItemSnapshot {
   quantity: number;
   mrp: number;
   unitPrice: number;
+  unitCost?: number;
   taxPercent: number;
   lineTotal: number;
 }
@@ -195,7 +202,6 @@ export interface Order {
   deliveryFee: number;
   taxTotal: number;
   riderTip?: number;
-  walletUsed?: number;
   refundedAmount?: number;
   grandTotal: number;
   paymentMethod: PaymentMethod;
@@ -248,7 +254,7 @@ export interface RefundRecord {
   paymentId?: string;
   amount: number;
   reason: string;
-  status: 'initiated' | 'processed' | 'failed';
+  status: 'pending' | 'initiated' | 'processed' | 'failed';
   initiatedBy: string;
   isDemoMode?: boolean;
   createdAt: string;
@@ -265,9 +271,18 @@ export interface Coupon {
   scopeType: 'store' | 'category' | 'product';
   scopeId?: string;
   expiresAt: string;
+  usageLimit?: number;
+  perUserLimit?: number;
   active: boolean;
   createdAt: string;
 }
+
+export const CATEGORY_GROUPS = [
+  'Grocery & Kitchen',
+  'Snacks & Drinks',
+  'Beauty & Personal Care',
+  'Household Essentials',
+] as const;
 
 export interface Banner {
   id: string;
@@ -347,7 +362,6 @@ export interface CustomerRecord {
   addresses: DeliveryAddress[];
   totalOrders: number;
   totalSpent: number;
-  walletBalance?: number;
   lastOrderAt?: string;
   createdAt: string;
   updatedAt: string;

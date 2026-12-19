@@ -298,6 +298,8 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     transaction_ref TEXT,
     upi_uri TEXT NOT NULL,
     upi_app_uris_json TEXT NOT NULL,
+    owner_uid TEXT,
+    order_draft_json TEXT,
     created_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS idx_intents_idem ON payment_intents(idempotency_key, method)`,

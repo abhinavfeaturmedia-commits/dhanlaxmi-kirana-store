@@ -67,7 +67,6 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
 }) => {
   const {
     user,
-    customerPhoneSession,
     orders,
     storeSettings,
     reorderFromOrder,
@@ -76,8 +75,8 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   const [lookupInput, setLookupInput] = useState('');
 
   const customerOrders = useMemo(
-    () => getCustomerVisibleOrders(orders, SEED_ORDERS, user?.uid, customerPhoneSession?.phone),
-    [orders, user?.uid, customerPhoneSession?.phone]
+    () => getCustomerVisibleOrders(orders, SEED_ORDERS, user?.uid, null),
+    [orders, user?.uid]
   );
 
   const filteredOrders = useMemo(() => {
@@ -135,7 +134,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
             type="search"
             value={lookupInput}
             onChange={(e) => setLookupInput(e.target.value)}
-            placeholder="Search order ID or phone..."
+            placeholder="Search your order ID..."
             aria-label="Search orders by ID or phone"
             className="apple-input bg-white w-full rounded-2xl pl-10 pr-3.5 py-2 text-xs sm:text-sm min-h-[42px] shadow-2xs"
           />
@@ -498,7 +497,9 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                         WhatsApp
                       </a>
                     )}
-                    {activeOrder.status === 'Order Placed' && (
+                    {(['Order Placed', 'Order Accepted', 'Processing'] as const).includes(
+                      activeOrder.status as 'Order Placed' | 'Order Accepted' | 'Processing'
+                    ) && (
                       <button
                         type="button"
                         onClick={() => void cancelCustomerOrder(activeOrder.id)}
@@ -524,6 +525,10 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                       </p>
                       <p className="text-neutral-700 mt-0.5">
                         Your order is safely received by {storeSettings.storeName}. We review items carefully before confirming and will update your status shortly.
+                        {activeOrder.paymentMethod === 'COD'
+                          ? ' Stock for COD orders is confirmed once the store accepts your order.'
+                          : ''}
+                        {' '}You can cancel any time before it is marked Packed.
                       </p>
                     </div>
                   </div>
@@ -662,10 +667,12 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                         <span>{formatINR(activeOrder.riderTip || 0)}</span>
                       </div>
                     )}
-                    {Boolean(activeOrder.walletUsed) && (
-                      <div className="flex justify-between gap-2 text-[11px] text-[#2563EB] font-semibold">
-                        <span>Dhanlaxmi Money Credit</span>
-                        <span>-{formatINR(activeOrder.walletUsed || 0)}</span>
+                    {activeOrder.paymentStatus === 'failed' && activeOrder.failureReason && (
+                      <div
+                        role="alert"
+                        className="rounded-xl bg-red-50 border border-red-200 px-3 py-2 text-[11px] font-semibold text-red-800"
+                      >
+                        Payment verification failed: {activeOrder.failureReason}. Please contact the store via Call/WhatsApp to re-pay or switch to Cash on Delivery.
                       </div>
                     )}
                     <div className="pt-2 mt-1 border-t border-neutral-200 flex justify-between font-extrabold text-neutral-950 text-sm">
@@ -678,11 +685,13 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                               : `Paid (${activeOrder.paymentMethod.replace('_', ' ')})`
                           : activeOrder.paymentStatus === 'pending'
                             ? `Verification Pending (${activeOrder.paymentMethod.replace('_', ' ')} UTR)`
-                            : activeOrder.paymentStatus === 'refunded'
-                              ? `Refunded (${formatINR(activeOrder.refundedAmount || activeOrder.grandTotal)})`
-                              : activeOrder.paymentStatus === 'failed'
-                                ? 'Payment Failed'
-                                : `Due on Delivery (${activeOrder.paymentMethod.replace('_', ' ')})`}
+                            : activeOrder.paymentStatus === 'refund_pending'
+                              ? 'Bank Refund Pending (Store Processing)'
+                              : activeOrder.paymentStatus === 'refunded'
+                                ? `Refunded to Bank (${formatINR(activeOrder.refundedAmount || activeOrder.grandTotal)})`
+                                : activeOrder.paymentStatus === 'failed'
+                                  ? 'Payment Failed'
+                                  : `Due on Delivery (${activeOrder.paymentMethod.replace('_', ' ')})`}
                       </span>
                       <span>{formatINR(activeOrder.grandTotal)}</span>
                     </div>

@@ -3,7 +3,6 @@ import {
   BarChart3,
   Bike,
   Boxes,
-  CloudUpload,
   CreditCard,
   FolderTree,
   Loader2,
@@ -67,12 +66,10 @@ const NAV_ITEMS: Array<{
 
 interface AdminShellProps {
   onSwitchToStorefront: () => void;
-  onSwitchToDelivery?: () => void;
 }
 
 export const AdminShell: React.FC<AdminShellProps> = ({
   onSwitchToStorefront,
-  onSwitchToDelivery,
 }) => {
   const {
     user,
@@ -84,9 +81,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     setPreviewStaffRole,
     signInWithGoogle,
     signOutUser,
-    syncCatalogToFirestore,
-    isSyncingFirestore,
-    firebaseSynced,
     orders,
     products,
     toastMessage,
@@ -144,6 +138,103 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     ? section
     : 'overview';
 
+  // Strictly block Delivery Partner sessions from viewing Store Admin dashboards
+  const isLockedAsDriver =
+    activeStaffRole === 'delivery_driver' ||
+    (Boolean(deliveryDriverSession) && !isVerifiedOwner);
+  const isAdminAuthorized = Boolean(authReady && !isLockedAsDriver && activeStaffRole);
+
+  const openDrawer = useCallback(async () => {
+    const dialog = drawerRef.current;
+    const scroller = scrollerRef.current;
+    if (!dialog || !scroller) return;
+
+    if (!dialog.open) {
+      dialog.showModal();
+    }
+
+    const supportsInitialTarget =
+      typeof CSS !== 'undefined' && CSS.supports?.('scroll-initial-target', 'nearest');
+
+    if (!supportsInitialTarget) {
+      scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' as ScrollBehavior });
+      await new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      );
+    }
+
+    scroller.scrollTo({ left: 0, behavior: 'auto' });
+    closeBtnRef.current?.focus({ preventScroll: true });
+  }, []);
+
+  const closeDrawer = useCallback(() => {
+    const dialog = drawerRef.current;
+    const scroller = scrollerRef.current;
+    if (!dialog?.open || !scroller) return;
+    scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
+  }, []);
+
+  // Native <dialog> scroll-snap observer & fallbacks (modern-web-guidance: navigation-drawer)
+  useEffect(() => {
+    if (!isAdminAuthorized) return;
+    const dialog = drawerRef.current;
+    const scroller = scrollerRef.current;
+    const sheet = sheetRef.current;
+    if (!dialog || !scroller || !sheet) return;
+
+    const visibleThreshold = 1 / Math.max(1, window.innerWidth);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        if (entry.intersectionRatio < visibleThreshold) {
+          if (dialog.open) dialog.close();
+          setDrawerOpen(false);
+        } else if (entry.intersectionRatio >= 0.99) {
+          setDrawerOpen(true);
+        }
+      },
+      { root: dialog, threshold: [visibleThreshold, 1] }
+    );
+    observer.observe(sheet);
+
+    let removeScrollFallback: (() => void) | undefined;
+    if (typeof CSS === 'undefined' || !CSS.supports?.('animation-timeline: scroll()')) {
+      const onScroll = () => {
+        const width = Math.max(1, sheet.offsetWidth);
+        const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / width));
+        dialog.style.setProperty('--drawer-backdrop', String(ratio));
+      };
+      scroller.addEventListener('scroll', onScroll, { passive: true });
+      removeScrollFallback = () => scroller.removeEventListener('scroll', onScroll);
+    }
+
+    const onDialogClick = (event: MouseEvent) => {
+      if (!sheet.contains(event.target as Node)) {
+        closeDrawer();
+      }
+    };
+
+    const onCancel = (event: Event) => {
+      if (event.cancelable) {
+        event.preventDefault();
+        closeDrawer();
+      } else {
+        setDrawerOpen(false);
+      }
+    };
+
+    dialog.addEventListener('click', onDialogClick);
+    dialog.addEventListener('cancel', onCancel);
+
+    return () => {
+      observer.disconnect();
+      removeScrollFallback?.();
+      dialog.removeEventListener('click', onDialogClick);
+      dialog.removeEventListener('cancel', onCancel);
+    };
+  }, [closeDrawer, isAdminAuthorized]);
+
   if (!authReady) {
     return (
       <div className="min-h-dvh bg-[#F4F6FB] flex items-center justify-center p-4">
@@ -154,11 +245,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
       </div>
     );
   }
-
-  // Strictly block Delivery Partner sessions from viewing Store Admin dashboards
-  const isLockedAsDriver =
-    activeStaffRole === 'delivery_driver' ||
-    (Boolean(deliveryDriverSession) && !isVerifiedOwner);
 
   if (isLockedAsDriver) {
     return (
@@ -174,15 +260,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
             </p>
           </div>
           <div className="flex flex-col gap-2">
-            {onSwitchToDelivery && (
-              <button
-                type="button"
-                onClick={onSwitchToDelivery}
-                className="blinkit-btn-primary w-full min-h-[46px] rounded-xl text-xs font-extrabold cursor-pointer"
-              >
-                Open Delivery Partner Portal
-              </button>
-            )}
             <button
               type="button"
               onClick={onSwitchToStorefront}
@@ -252,113 +329,12 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                 <LogIn className="w-4 h-4" />
                 <span>{user ? 'Switch Staff Google Account' : 'Sign In with Google'}</span>
               </button>
-
-              {onSwitchToDelivery && (
-                <button
-                  type="button"
-                  onClick={onSwitchToDelivery}
-                  className="w-full min-h-[42px] rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] text-xs font-bold text-neutral-700 hover:bg-neutral-100 inline-flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <Bike className="w-4 h-4 text-[#0C831F]" />
-                  <span>Open Delivery Partner Login Instead</span>
-                </button>
-              )}
             </div>
           </div>
         </main>
       </div>
     );
   }
-
-  const openDrawer = useCallback(async () => {
-    const dialog = drawerRef.current;
-    const scroller = scrollerRef.current;
-    if (!dialog || !scroller) return;
-
-    if (!dialog.open) {
-      dialog.showModal();
-    }
-
-    const supportsInitialTarget =
-      typeof CSS !== 'undefined' && CSS.supports?.('scroll-initial-target', 'nearest');
-
-    if (!supportsInitialTarget) {
-      scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'instant' as ScrollBehavior });
-      await new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
-      );
-    }
-
-    scroller.scrollTo({ left: 0, behavior: 'auto' });
-    closeBtnRef.current?.focus({ preventScroll: true });
-  }, []);
-
-  const closeDrawer = useCallback(() => {
-    const dialog = drawerRef.current;
-    const scroller = scrollerRef.current;
-    if (!dialog?.open || !scroller) return;
-    scroller.scrollTo({ left: scroller.offsetWidth, behavior: 'auto' });
-  }, []);
-
-  // Native <dialog> scroll-snap observer & fallbacks (modern-web-guidance: navigation-drawer)
-  useEffect(() => {
-    const dialog = drawerRef.current;
-    const scroller = scrollerRef.current;
-    const sheet = sheetRef.current;
-    if (!dialog || !scroller || !sheet) return;
-
-    const visibleThreshold = 1 / Math.max(1, window.innerWidth);
-    const observer = new IntersectionObserver(
-      (entries) => {
-        const entry = entries[entries.length - 1];
-        if (!entry) return;
-        if (entry.intersectionRatio < visibleThreshold) {
-          if (dialog.open) dialog.close();
-          setDrawerOpen(false);
-        } else if (entry.intersectionRatio >= 0.99) {
-          setDrawerOpen(true);
-        }
-      },
-      { root: dialog, threshold: [visibleThreshold, 1] }
-    );
-    observer.observe(sheet);
-
-    let removeScrollFallback: (() => void) | undefined;
-    if (typeof CSS === 'undefined' || !CSS.supports?.('animation-timeline: scroll()')) {
-      const onScroll = () => {
-        const width = Math.max(1, sheet.offsetWidth);
-        const ratio = Math.max(0, Math.min(1, 1 - scroller.scrollLeft / width));
-        dialog.style.setProperty('--drawer-backdrop', String(ratio));
-      };
-      scroller.addEventListener('scroll', onScroll, { passive: true });
-      removeScrollFallback = () => scroller.removeEventListener('scroll', onScroll);
-    }
-
-    const onDialogClick = (event: MouseEvent) => {
-      if (!sheet.contains(event.target as Node)) {
-        closeDrawer();
-      }
-    };
-
-    const onCancel = (event: Event) => {
-      if (event.cancelable) {
-        event.preventDefault();
-        closeDrawer();
-      } else {
-        setDrawerOpen(false);
-      }
-    };
-
-    dialog.addEventListener('click', onDialogClick);
-    dialog.addEventListener('cancel', onCancel);
-
-    return () => {
-      observer.disconnect();
-      removeScrollFallback?.();
-      dialog.removeEventListener('click', onDialogClick);
-      dialog.removeEventListener('cancel', onCancel);
-    };
-  }, [closeDrawer]);
 
   const renderNavContent = (isDrawer: boolean) => (
     <div className="flex flex-col h-full">
@@ -483,20 +459,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           Sign Out
         </button>
 
-        {onSwitchToDelivery && (
-          <button
-            type="button"
-            onClick={() => {
-              if (isDrawer) closeDrawer();
-              onSwitchToDelivery();
-            }}
-            className="apple-btn-secondary touch-target w-full inline-flex items-center justify-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold min-h-[40px] cursor-pointer"
-          >
-            <Bike className="w-4 h-4 text-[#0C831F]" aria-hidden="true" />
-            Delivery Partner Portal
-          </button>
-        )}
-
         <button
           type="button"
           onClick={() => {
@@ -569,25 +531,12 @@ export const AdminShell: React.FC<AdminShellProps> = ({
               Storefront
             </button>
             {user ? (
-              <button
-                type="button"
-                disabled={isSyncingFirestore}
-                onClick={() => void syncCatalogToFirestore()}
-                className="apple-btn touch-target inline-flex items-center gap-1.5 rounded-full border border-[#0C831F]/25 bg-[#F0F9F1] px-3 sm:px-3.5 py-2 text-xs font-bold text-[#0A6B19] hover:bg-emerald-100/70 disabled:opacity-50 min-h-[38px] whitespace-nowrap cursor-pointer"
+              <span
+                className="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-[#0C831F]/25 bg-[#F0F9F1] px-3 py-1.5 text-[11px] font-bold text-[#0A6B19] whitespace-nowrap"
               >
-                {isSyncingFirestore ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <CloudUpload className="w-3.5 h-3.5" aria-hidden="true" />
-                )}
-                <span>
-                  {isSyncingFirestore
-                    ? 'Syncing...'
-                    : firebaseSynced
-                      ? 'Sync Cloud'
-                      : 'Seed Cloud'}
-                </span>
-              </button>
+                <span className="w-2 h-2 rounded-full bg-[#0C831F]" aria-hidden="true" />
+                Live SQL Auto-Save
+              </span>
             ) : (
               <button
                 type="button"

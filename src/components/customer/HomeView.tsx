@@ -17,7 +17,7 @@ import { useStore } from '../../context/StoreContext';
 import { formatINR } from '../../utils/pricing';
 import { ProductVisual } from '../ProductVisual';
 import { ProductCard } from './ProductCard';
-import type { Category, Product } from '../../types/commerce';
+import { CATEGORY_GROUPS, type Category, type Product } from '../../types/commerce';
 
 interface HomeViewProps {
   onSelectCategory: (categoryId: string) => void;
@@ -40,12 +40,7 @@ const STORY_TABS: Array<{
   { id: 'deals', label: 'Deals', Icon: Tag },
 ];
 
-const CATEGORY_GROUP_ORDER = [
-  'Grocery & Kitchen',
-  'Snacks & Drinks',
-  'Beauty & Personal Care',
-  'Household Essentials',
-];
+const CATEGORY_GROUP_ORDER: readonly string[] = CATEGORY_GROUPS;
 
 export const HomeView: React.FC<HomeViewProps> = ({
   onSelectCategory,
@@ -190,7 +185,13 @@ export const HomeView: React.FC<HomeViewProps> = ({
     return Array.from(groups.entries()).filter(([, list]) => list.length > 0);
   }, [activeCategories]);
 
-  const activeCoupons = useMemo(() => coupons.filter((c) => c.active), [coupons]);
+  const activeCoupons = useMemo(
+    () =>
+      coupons.filter(
+        (c) => c.active && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now())
+      ),
+    [coupons]
+  );
   const featuredCoupon = activeCoupons[0];
 
   const handleMoveBanner = (nextIdx: number) => {

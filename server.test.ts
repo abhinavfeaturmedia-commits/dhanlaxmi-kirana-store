@@ -37,6 +37,14 @@ async function startTestServer() {
         displayName: 'Kolhapur Shopper',
       };
     }
+    if (idToken === 'other-customer-token') {
+      return {
+        uid: 'uid-other-cust-test',
+        email: 'other@example.com',
+        emailVerified: true,
+        displayName: 'Other Shopper',
+      };
+    }
     return null;
   };
 
@@ -69,15 +77,39 @@ async function startTestServer() {
   return { baseUrl, service, close };
 }
 
-test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR review, restock, wallet refund & driver flows', async () => {
+test('Server enforces Google-only auth, removed OTP/wallet, hidden cost prices, atomic COD stock, cancel-until-Packed, bank refunds & driver flows', async () => {
   const { baseUrl, close } = await startTestServer();
   try {
-    // 1. Health & JSON 404 for unknown /api/* route
+    // 1. Health, removed legacy endpoints & JSON 404 for unknown /api/* route
     const healthRes = await fetch(`${baseUrl}/api/health`);
     assert.equal(healthRes.status, 200);
     const notFoundRes = await fetch(`${baseUrl}/api/non-existent-endpoint`);
     assert.equal(notFoundRes.status, 404);
     assert.ok((notFoundRes.headers.get('content-type') || '').includes('application/json'));
+
+    const removedOtpRes = await fetch(`${baseUrl}/api/auth/phone/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9823456789' }),
+    });
+    assert.equal(removedOtpRes.status, 404);
+    const removedVerifyOtpRes = await fetch(`${baseUrl}/api/auth/phone/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9823456789', code: '123456' }),
+    });
+    assert.equal(removedVerifyOtpRes.status, 404);
+    const removedSseRes = await fetch(`${baseUrl}/api/events`);
+    assert.equal(removedSseRes.status, 404);
+
+    // Public catalog & products strip purchasePrice
+    const catalogRes = await fetch(`${baseUrl}/api/catalog`);
+    assert.equal(catalogRes.status, 200);
+    const catalogJson = (await catalogRes.json()) as {
+      products: Array<{ id: string; purchasePrice?: number }>;
+    };
+    assert.ok(catalogJson.products.length > 0);
+    assert.equal('purchasePrice' in catalogJson.products[0], false);
 
     // 2. Unauthenticated & non-staff admin requests rejected
     const unauthAdmin = await fetch(`${baseUrl}/api/admin/snapshot`);
@@ -100,42 +132,7 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
     assert.ok(Array.isArray(adminSnap.orders));
     assert.ok(adminSnap.staff.length > 0);
 
-    // 3. 2-step Phone OTP Login
-    const badOtpReq = await fetch(`${baseUrl}/api/auth/phone/request-otp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: '1234' }),
-    });
-    assert.equal(badOtpReq.status, 400);
-
-    const otpReq = await fetch(`${baseUrl}/api/auth/phone/request-otp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: '9823456789' }),
-    });
-    assert.equal(otpReq.status, 200);
-    const otpData = (await otpReq.json()) as { sent: boolean; previewOtp: string };
-    assert.equal(otpData.sent, true);
-    assert.equal(otpData.previewOtp.length, 6);
-
-    const wrongVerify = await fetch(`${baseUrl}/api/auth/phone/verify-otp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: '9823456789', code: '000000' }),
-    });
-    assert.equal(wrongVerify.status, 401);
-
-    const okVerify = await fetch(`${baseUrl}/api/auth/phone/verify-otp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: '9823456789', code: otpData.previewOtp, name: 'Meera Patil' }),
-    });
-    assert.equal(okVerify.status, 200);
-    const verifiedSession = (await okVerify.json()) as { verified: boolean; token: string };
-    assert.equal(verifiedSession.verified, true);
-    assert.ok(verifiedSession.token.length > 10);
-
-    // 4. Reject out-of-zone PIN & ignore tampered ₹1 amount on create-order
+    // 3. Reject unauthenticated create-order & order placement (Google Sign-In required)
     const atta = SEED_PRODUCTS.find((p) => p.id === 'prod-atta-5kg')!;
     const cartItems = [
       {
@@ -146,6 +143,36 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
       },
     ];
 
+    const unauthIntent = await fetch(`${baseUrl}/api/payments/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cartItems, pincode: '416012', idempotencyKey: 'no-auth-intent', method: 'UPI_QR' }),
+    });
+    assert.equal(unauthIntent.status, 401);
+
+    const unauthOrder = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        customerName: 'Unauth Shopper',
+        customerPhone: '9823456789',
+        deliveryAddress: {
+          fullName: 'Unauth Shopper',
+          phone: '9823456789',
+          houseFlat: '14, Laxmi Niwas',
+          street: 'Mahadwar Road',
+          area: 'Shivaji Peth',
+          city: 'Kolhapur',
+          pincode: '416012',
+        },
+        cartItems,
+        paymentMethod: 'COD',
+        idempotencyKey: 'no-auth-order',
+      }),
+    });
+    assert.equal(unauthOrder.status, 401);
+
+    // 4. Reject out-of-zone PIN & ignore tampered ₹1 amount / spoofed upiId on create-order
     const badPinVal = await fetch(`${baseUrl}/api/orders/validate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -157,12 +184,14 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-customer-token': verifiedSession.token,
+        Authorization: 'Bearer customer-token',
       },
       body: JSON.stringify({
         cartItems,
         pincode: '416012',
         amount: 1, // Attacker tries to pay ₹1 instead of real cart total
+        upiId: 'attacker@upi', // Attacker tries to hijack store UPI ID
+        payeeName: 'Scammer',
         idempotencyKey: 'idem-tamper-check-1',
         method: 'UPI_QR',
       }),
@@ -171,15 +200,35 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
     const payIntent = (await payIntentRes.json()) as {
       gatewayOrderId: string;
       amountInr: number;
+      upiId?: string;
     };
     assert.ok(payIntent.amountInr > 100);
+    assert.notEqual(payIntent.upiId, 'attacker@upi');
+
+    // Cross-user status & UTR submission blocked (403)
+    const otherStatusRes = await fetch(`${baseUrl}/api/payments/status/${payIntent.gatewayOrderId}`, {
+      headers: { Authorization: 'Bearer other-customer-token' },
+    });
+    assert.equal(otherStatusRes.status, 403);
+    const otherUtrRes = await fetch(`${baseUrl}/api/payments/submit-utr`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer other-customer-token',
+      },
+      body: JSON.stringify({
+        gatewayOrderId: payIntent.gatewayOrderId,
+        utrNumber: '412345678901',
+      }),
+    });
+    assert.equal(otherUtrRes.status, 403);
 
     // 5. Reject placing UPI order with unverified / blank UTR intent
     const blankUtrOrder = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-customer-token': verifiedSession.token,
+        Authorization: 'Bearer customer-token',
       },
       body: JSON.stringify({
         customerName: 'Meera Patil',
@@ -201,10 +250,13 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
     });
     assert.equal(blankUtrOrder.status, 402);
 
-    // 6. Submit 12-digit UTR -> order enters 'pending' paymentStatus & deducts stock
+    // 6. Owner submits 12-digit UTR -> order enters 'pending' paymentStatus (stock deducted only on verify)
     const submitUtrRes = await fetch(`${baseUrl}/api/payments/submit-utr`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer customer-token',
+      },
       body: JSON.stringify({
         gatewayOrderId: payIntent.gatewayOrderId,
         utrNumber: '412345678901',
@@ -212,16 +264,22 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
     });
     assert.equal(submitUtrRes.status, 200);
 
-    // Duplicate UTR across a fresh session rejected (409)
+    // Duplicate UTR across a fresh intent rejected (409)
     const intent2Res = await fetch(`${baseUrl}/api/payments/create-order`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer other-customer-token',
+      },
       body: JSON.stringify({ cartItems, pincode: '416012', idempotencyKey: 'idem-2', method: 'UPI_QR' }),
     });
     const intent2 = (await intent2Res.json()) as { gatewayOrderId: string };
     const dupUtrRes = await fetch(`${baseUrl}/api/payments/submit-utr`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer other-customer-token',
+      },
       body: JSON.stringify({
         gatewayOrderId: intent2.gatewayOrderId,
         utrNumber: '412345678901',
@@ -233,7 +291,7 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-customer-token': verifiedSession.token,
+        Authorization: 'Bearer customer-token',
       },
       body: JSON.stringify({
         customerName: 'Meera Patil',
@@ -260,6 +318,7 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
     };
     assert.equal(createdOrderData.order.paymentStatus, 'pending');
     assert.equal(createdOrderData.order.inventoryDeducted, false);
+    assert.equal('walletUsed' in createdOrderData.order, false);
     assert.equal(createdOrderData.updatedProducts.length, 0);
 
     // 7. Store owner verifies UTR -> status moves to 'paid' and inventory is deducted atomically
@@ -281,7 +340,7 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
     const stockAfterApprove = verifyPayData.updatedProducts.find((p) => p.id === atta.id)!.stockQty;
     assert.equal(stockAfterApprove, atta.stockQty - 2);
 
-    // 8. Partial refund to Store Credit Wallet & verify customer wallet balance applies
+    // 8. Partial bank refund (no wallet credit!)
     const refundRes = await fetch(`${baseUrl}/api/payments/refund`, {
       method: 'POST',
       headers: {
@@ -291,8 +350,7 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
       body: JSON.stringify({
         orderId: createdOrderData.order.id,
         amount: 25,
-        reason: 'Tomato item weight adjustment',
-        creditToWallet: true,
+        reason: 'Atta bag weight adjustment',
       }),
     });
     assert.equal(refundRes.status, 200);
@@ -301,19 +359,55 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
     };
     assert.equal(refundData.order.refundedAmount, 25);
 
-    const custOrdersRes = await fetch(`${baseUrl}/api/customer/orders`, {
-      headers: { 'x-customer-token': verifiedSession.token },
+    // 9. Customer cancels paid UPI order during Processing -> stock restored + refund_pending bank refund created!
+    const processingRes = await fetch(`${baseUrl}/api/orders/${createdOrderData.order.id}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ nextStatus: 'Processing' }),
     });
-    assert.equal(custOrdersRes.status, 200);
-    const custOrdersData = (await custOrdersRes.json()) as { walletBalance: number };
-    assert.equal(custOrdersData.walletBalance, 25);
+    assert.equal(processingRes.status, 200);
 
-    // 9. Place COD order & test Cancel -> automatic stock restock + Ready -> Driver claim/unclaim/fail/complete
+    const custCancelRes = await fetch(`${baseUrl}/api/orders/${createdOrderData.order.id}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({ reason: 'Changed my mind before packing' }),
+    });
+    assert.equal(custCancelRes.status, 200);
+    const custCancelData = (await custCancelRes.json()) as {
+      order: { status: string; paymentStatus: string; inventoryDeducted: boolean };
+      refund?: { status: string; amount: number };
+      updatedProducts: Array<{ id: string; stockQty: number }>;
+    };
+    assert.equal(custCancelData.order.status, 'Cancelled');
+    assert.equal(custCancelData.order.paymentStatus, 'refund_pending');
+    assert.equal(custCancelData.order.inventoryDeducted, false);
+    assert.equal(custCancelData.refund?.status, 'pending');
+    assert.equal(custCancelData.refund?.amount, createdOrderData.order.grandTotal - 25);
+    assert.equal(custCancelData.updatedProducts.find((p) => p.id === atta.id)!.stockQty, atta.stockQty);
+
+    // Owner settles pending bank refund cleanly (no double refund!)
+    const settleRefundRes = await fetch(`${baseUrl}/api/payments/refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({
+        orderId: createdOrderData.order.id,
+        amount: createdOrderData.order.grandTotal - 25,
+        reason: 'Bank transfer sent via IMPS',
+      }),
+    });
+    assert.equal(settleRefundRes.status, 200);
+    const settleBody = (await settleRefundRes.json()) as {
+      order: { paymentStatus: string; refundedAmount: number };
+    };
+    assert.equal(settleBody.order.paymentStatus, 'refunded');
+    assert.equal(settleBody.order.refundedAmount, createdOrderData.order.grandTotal);
+
+    // 10. Place COD order -> stock NOT deducted yet, unpaid COD refund rejected, cancel blocked once Packed
     const codRes = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'x-customer-token': verifiedSession.token,
+        Authorization: 'Bearer customer-token',
       },
       body: JSON.stringify({
         customerName: 'Meera Patil',
@@ -336,17 +430,37 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
           },
         ],
         paymentMethod: 'COD',
-        walletUseRequested: true,
-        idempotencyKey: 'idem-cod-wallet-1',
+        idempotencyKey: 'idem-cod-no-wallet-1',
       }),
     });
     assert.equal(codRes.status, 201);
     const codPayload = (await codRes.json()) as {
-      order: { id: string; walletUsed: number; grandTotal: number };
-      walletBalance: number;
+      order: { id: string; inventoryDeducted: boolean; grandTotal: number };
     };
-    assert.equal(codPayload.order.walletUsed, 25);
-    assert.equal(codPayload.walletBalance, 0);
+    assert.equal(codPayload.order.inventoryDeducted, false);
+    assert.equal('walletUsed' in codPayload.order, false);
+
+    // Cannot refund unpaid COD order
+    const codRefundRes = await fetch(`${baseUrl}/api/payments/refund`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ orderId: codPayload.order.id, amount: 10, reason: 'Invalid COD refund' }),
+    });
+    assert.ok(codRefundRes.status === 400 || codRefundRes.status === 409);
+
+    // Pack COD order -> stock is deducted & customer cancel is now BLOCKED (409)
+    const packRes = await fetch(`${baseUrl}/api/orders/${codPayload.order.id}/status`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ nextStatus: 'Packed' }),
+    });
+    assert.equal(packRes.status, 200);
+    const blockedCancelRes = await fetch(`${baseUrl}/api/orders/${codPayload.order.id}/cancel`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({ reason: 'Too late cancel' }),
+    });
+    assert.equal(blockedCancelRes.status, 409);
 
     // Advance order to Ready for Delivery, then test Rider PIN login, Claim, Unclaim, Claim, Start, Fail, Claim, Start, Cash Complete
     const readyRes = await fetch(`${baseUrl}/api/orders/${codPayload.order.id}/status`, {
@@ -405,28 +519,12 @@ test('Server enforces OTP verification, staff RBAC, anti-tamper pricing, UTR rev
       body: JSON.stringify({ collectionMethod: 'CASH' }),
     });
     assert.equal(completeCod.status, 200);
-
-    // Owner cancels first order and confirms stock was restocked
-    const cancelRes = await fetch(`${baseUrl}/api/orders/${createdOrderData.order.id}/cancel`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
-      body: JSON.stringify({ reason: 'Customer changed plans' }),
-    });
-    assert.equal(cancelRes.status, 200);
-    const cancelData = (await cancelRes.json()) as {
-      order: { status: string; inventoryDeducted: boolean };
-      updatedProducts: Array<{ id: string; stockQty: number }>;
-    };
-    assert.equal(cancelData.order.status, 'Cancelled');
-    assert.equal(cancelData.order.inventoryDeducted, false);
-    const restockedQty = cancelData.updatedProducts.find((p) => p.id === atta.id)!.stockQty;
-    assert.equal(restockedQty, atta.stockQty - 1);
   } finally {
     await close();
   }
 });
 
-test('Server handles guest scheduled Cash on Delivery checkout and malformed API JSON cleanly', async () => {
+test('Server handles Google-verified scheduled Cash on Delivery checkout and malformed API JSON cleanly', async () => {
   const { baseUrl, service, close } = await startTestServer();
   try {
     const prod = SEED_PRODUCTS.find((p) => p.id === 'prod-atta-5kg') || SEED_PRODUCTS[0];
@@ -472,7 +570,7 @@ test('Server handles guest scheduled Cash on Delivery checkout and malformed API
 
     const orderRes = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
       body: JSON.stringify({
         customerName: 'Guest Kolhapur',
         customerPhone: '9876543210',
@@ -520,7 +618,7 @@ test('Server handles guest scheduled Cash on Delivery checkout and malformed API
     // Malformed JSON request to /api/* must return JSON 400 rather than HTML or empty response
     const badJsonRes = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
       body: '{"broken":',
     });
     assert.equal(badJsonRes.status, 400);
@@ -768,19 +866,48 @@ test('Turso pagination, search, overview metrics, customer persistence, staff-ro
     assert.ok(metricsBody.kpis.revenue > 0);
     assert.ok(metricsBody.inventoryHealth.totalActiveSkus > 0);
 
-    // 7. Wrong OTP verification rejected cleanly
-    const otpReqRes = await fetch(`${baseUrl}/api/auth/phone/request-otp`, {
+    // 7. Cross-user address overwrite blocked & deleted seed staff stays deleted
+    const victimAddrId = addedAddr.address.id;
+    const hijackAddrRes = await fetch(`${baseUrl}/api/customer/addresses`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: '9811112222' }),
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer other-customer-token' },
+      body: JSON.stringify({
+        id: victimAddrId,
+        label: 'Hijacked',
+        fullName: 'Attacker',
+        phone: '9999999999',
+        houseFlat: '999',
+        street: 'Bad Lane',
+        area: 'Nowhere',
+        city: 'Kolhapur',
+        pincode: '416012',
+      }),
     });
-    assert.equal(otpReqRes.status, 200);
-    const wrongOtpRes = await fetch(`${baseUrl}/api/auth/phone/verify-otp`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ phone: '9811112222', code: '000000' }),
+    assert.equal(hijackAddrRes.status, 200);
+    const victimListAfter = await fetch(`${baseUrl}/api/customer/addresses`, {
+      headers: { Authorization: 'Bearer customer-token' },
     });
-    assert.equal(wrongOtpRes.status, 401);
+    const victimListBody = (await victimListAfter.json()) as {
+      addresses: Array<{ id: string; fullName: string }>;
+    };
+    const victimSaved = victimListBody.addresses.find((a) => a.id === victimAddrId);
+    assert.equal(victimSaved?.fullName, 'Kolhapur Shopper');
+
+    // /api/products?includeArchived=1 requires staff auth (401 unauth, 403 non-staff)
+    const unauthArchivedRes = await fetch(`${baseUrl}/api/products?includeArchived=1&limit=5`);
+    assert.equal(unauthArchivedRes.status, 401);
+    const custArchivedRes = await fetch(`${baseUrl}/api/products?includeArchived=1&limit=5`, {
+      headers: { Authorization: 'Bearer customer-token' },
+    });
+    assert.equal(custArchivedRes.status, 403);
+
+    // Public /api/products returns only active products and strips purchasePrice
+    const pubProductsRes = await fetch(`${baseUrl}/api/products?limit=5`);
+    assert.equal(pubProductsRes.status, 200);
+    const pubProductsBody = (await pubProductsRes.json()) as {
+      items: Array<{ purchasePrice?: number; active: boolean }>;
+    };
+    assert.ok(pubProductsBody.items.every((p) => !('purchasePrice' in p) && p.active));
   } finally {
     await close();
   }

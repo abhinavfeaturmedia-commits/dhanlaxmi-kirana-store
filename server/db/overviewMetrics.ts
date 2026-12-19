@@ -142,7 +142,8 @@ function resolveRangeBounds(
 function getOrderNetRevenue(order: Order): number {
   if (order.status === 'Cancelled' || order.paymentStatus === 'refunded') return 0;
   const refunded = Math.max(0, Number(order.refundedAmount) || 0);
-  return roundMoney(Math.max(0, order.grandTotal - refunded));
+  const storeTotal = Math.max(0, order.grandTotal - (Number(order.riderTip) || 0));
+  return roundMoney(Math.max(0, storeTotal - refunded));
 }
 
 export async function queryAdminOverviewMetrics(
@@ -210,16 +211,13 @@ export async function queryAdminOverviewMetrics(
     db.execute({ sql: `SELECT pincode, area_name, estimated_mins FROM delivery_zones`, args: [] }),
     db.execute({ sql: `SELECT code, title FROM coupons`, args: [] }),
     db.execute({
-      sql: `SELECT id, category_id, selling_price, purchase_price, stock_qty, min_stock_threshold FROM products`,
+      sql: `SELECT id, category_id, selling_price, purchase_price, stock_qty, min_stock_threshold, variants_json, active, archived FROM products`,
       args: [],
     }),
     db.execute({
       sql: `SELECT COUNT(*) AS total_skus,
                    COALESCE(SUM(CASE WHEN stock_qty <= min_stock_threshold THEN 1 ELSE 0 END), 0) AS low_cnt,
-                   COALESCE(SUM(CASE WHEN stock_qty = 0 THEN 1 ELSE 0 END), 0) AS oos_cnt,
-                   COALESCE(SUM(stock_qty), 0) AS total_units,
-                   COALESCE(SUM(stock_qty * purchase_price), 0) AS cost_val,
-                   COALESCE(SUM(stock_qty * selling_price), 0) AS retail_val
+                   COALESCE(SUM(CASE WHEN stock_qty = 0 THEN 1 ELSE 0 END), 0) AS oos_cnt
             FROM products WHERE active = 1 AND archived = 0`,
       args: [],
     }),
@@ -240,7 +238,13 @@ export async function queryAdminOverviewMetrics(
       args: [],
     }),
     db.execute({
-      sql: `SELECT COALESCE(SUM(CASE WHEN grand_total > refunded_amount THEN grand_total - refunded_amount ELSE 0 END), 0) AS prev_rev
+      sql: `SELECT COALESCE(SUM(
+              CASE
+                WHEN (grand_total - COALESCE(rider_tip, 0)) > COALESCE(refunded_amount, 0)
+                  THEN (grand_total - COALESCE(rider_tip, 0)) - COALESCE(refunded_amount, 0)
+                ELSE 0
+              END
+            ), 0) AS prev_rev
             FROM orders
             WHERE status != 'Cancelled' AND payment_status != 'refunded'
               AND created_at >= ? AND created_at <= ?`,
@@ -256,15 +260,16 @@ export async function queryAdminOverviewMetrics(
       args: [startIso, endIso],
     }),
     db.execute({
-      sql: `SELECT method,
+      sql: `SELECT p.method,
                    COUNT(*) AS cnt,
-                   COALESCE(SUM(amount), 0) AS total_amt,
-                   COALESCE(SUM(CASE WHEN status = 'success' AND reconciled = 1 THEN amount ELSE 0 END), 0) AS settled_amt,
-                   COALESCE(SUM(CASE WHEN status = 'pending' OR (reconciled = 0 AND status NOT IN ('refunded', 'failed')) THEN amount ELSE 0 END), 0) AS pending_amt,
-                   COALESCE(SUM(CASE WHEN status = 'pending' OR (reconciled = 0 AND status NOT IN ('refunded', 'failed')) THEN 1 ELSE 0 END), 0) AS pending_cnt
-            FROM payments
-            WHERE created_at >= ? AND created_at <= ?
-            GROUP BY method`,
+                   COALESCE(SUM(p.amount), 0) AS total_amt,
+                   COALESCE(SUM(CASE WHEN p.status = 'success' AND p.reconciled = 1 THEN p.amount ELSE 0 END), 0) AS settled_amt,
+                   COALESCE(SUM(CASE WHEN p.status = 'pending' AND COALESCE(o.status, '') != 'Cancelled' THEN p.amount ELSE 0 END), 0) AS pending_amt,
+                   COALESCE(SUM(CASE WHEN p.status = 'pending' AND COALESCE(o.status, '') != 'Cancelled' THEN 1 ELSE 0 END), 0) AS pending_cnt
+            FROM payments p
+            LEFT JOIN orders o ON o.id = p.order_id
+            WHERE p.created_at >= ? AND p.created_at <= ?
+            GROUP BY p.method`,
       args: [startIso, endIso],
     }),
     db.execute({
@@ -272,7 +277,7 @@ export async function queryAdminOverviewMetrics(
       args: [startIso, endIso],
     }),
     db.execute({
-      sql: `SELECT * FROM orders WHERE created_at >= ? AND created_at <= ? ORDER BY created_at DESC LIMIT 5000`,
+      sql: `SELECT * FROM orders WHERE created_at >= ? AND created_at <= ? ORDER BY created_at DESC LIMIT 20000`,
       args: [startIso, endIso],
     }),
   ]);
@@ -307,17 +312,20 @@ export async function queryAdminOverviewMetrics(
 
   const estimateProfit = (o: Order): number => {
     const netRev = getOrderNetRevenue(o);
-    if (netRev <= 0 || o.grandTotal <= 0) return 0;
+    const storeTotal = Math.max(0, o.grandTotal - (Number(o.riderTip) || 0));
+    if (netRev <= 0 || storeTotal <= 0) return 0;
     let cogs = 0;
     for (const item of o.itemsSnapshot) {
       const prod = prodMetaMap.get(item.productId);
       const unitCost =
-        prod && prod.sellingPrice > 0
-          ? (item.unitPrice / prod.sellingPrice) * prod.purchasePrice
-          : item.unitPrice * 0.78;
+        typeof item.unitCost === 'number' && Number.isFinite(item.unitCost)
+          ? item.unitCost
+          : prod && prod.sellingPrice > 0
+            ? (item.unitPrice / prod.sellingPrice) * prod.purchasePrice
+            : item.unitPrice * 0.78;
       cogs += unitCost * item.quantity;
     }
-    const netRatio = Math.min(1, netRev / o.grandTotal);
+    const netRatio = Math.min(1, netRev / storeTotal);
     const merch = Math.max(0, (o.subtotal - o.discountTotal) * netRatio);
     return roundMoney(Math.max(0, merch - cogs * netRatio));
   };
@@ -412,7 +420,7 @@ export async function queryAdminOverviewMetrics(
   let revenueSeries: RevenueTrendPoint[] = [];
   if (range === 'today' || range === 'yesterday') {
     const slots = [
-      { startHr: 0, endHr: 8, label: '6–9 AM', shortLabel: '6–9a' },
+      { startHr: 0, endHr: 8, label: '12–9 AM', shortLabel: '12–9a' },
       { startHr: 9, endHr: 11, label: '9–12 PM', shortLabel: '9–12p' },
       { startHr: 12, endHr: 14, label: '12–3 PM', shortLabel: '12–3p' },
       { startHr: 15, endHr: 17, label: '3–6 PM', shortLabel: '3–6p' },
@@ -522,7 +530,7 @@ export async function queryAdminOverviewMetrics(
       };
       cur.uses += 1;
       cur.discountGiven = roundMoney(cur.discountGiven + o.discountTotal);
-      cur.revenueDriven = roundMoney(cur.revenueDriven + o.grandTotal);
+      cur.revenueDriven = roundMoney(cur.revenueDriven + getOrderNetRevenue(o));
       couponAccum.set(code, cur);
     }
     const pin = o.deliveryAddress.pincode || 'Unknown';
@@ -536,7 +544,7 @@ export async function queryAdminOverviewMetrics(
       sharePct: 0,
     };
     zCur.orders += 1;
-    zCur.revenue = roundMoney(zCur.revenue + o.grandTotal);
+    zCur.revenue = roundMoney(zCur.revenue + getOrderNetRevenue(o));
     zoneAccum.set(pin, zCur);
 
     const orderDiscountRatio = o.subtotal > 0 ? Math.max(0, o.subtotal - o.discountTotal) / o.subtotal : 1;
@@ -546,9 +554,11 @@ export async function queryAdminOverviewMetrics(
       const catName = categoryMap.get(catId) || 'General Groceries';
       const netLineRev = roundMoney(item.lineTotal * orderDiscountRatio);
       const unitCost =
-        prod && prod.sellingPrice > 0
-          ? (item.unitPrice / prod.sellingPrice) * prod.purchasePrice
-          : item.unitPrice * 0.78;
+        typeof item.unitCost === 'number' && Number.isFinite(item.unitCost)
+          ? item.unitCost
+          : prod && prod.sellingPrice > 0
+            ? (item.unitPrice / prod.sellingPrice) * prod.purchasePrice
+            : item.unitPrice * 0.78;
       const lineProfit = roundMoney(Math.max(0, netLineRev - unitCost * item.quantity));
 
       const catCur = catAccum.get(catId) || { categoryId: catId, name: catName, revenue: 0, profit: 0, units: 0 };
@@ -631,8 +641,31 @@ export async function queryAdminOverviewMetrics(
   const invRow = invSummaryRes.rows[0];
   const totalActiveSkus = Number(invRow?.total_skus ?? 0);
   const lowStockCount = Number(invRow?.low_cnt ?? 0);
-  const costValuation = roundMoney(Number(invRow?.cost_val ?? 0));
-  const retailValuation = roundMoney(Number(invRow?.retail_val ?? 0));
+  let totalVariantUnits = 0;
+  let variantCostVal = 0;
+  let variantRetailVal = 0;
+  for (const r of prodPriceRes.rows) {
+    if (!Number(r.active ?? 1) || Number(r.archived ?? 0)) continue;
+    const baseSelling = Number(r.selling_price ?? 0);
+    const baseCost = Number(r.purchase_price ?? 0);
+    const variants = safeJsonParse<Array<{ stockQty?: number; sellingPrice?: number }>>(r.variants_json, []);
+    if (variants.length > 0) {
+      for (const v of variants) {
+        const q = Math.max(0, Number(v.stockQty) || 0);
+        const sp = Number(v.sellingPrice) || baseSelling;
+        totalVariantUnits += q;
+        variantRetailVal += q * sp;
+        variantCostVal += q * (baseSelling > 0 ? (sp / baseSelling) * baseCost : baseCost);
+      }
+    } else {
+      const q = Math.max(0, Number(r.stock_qty) || 0);
+      totalVariantUnits += q;
+      variantRetailVal += q * baseSelling;
+      variantCostVal += q * baseCost;
+    }
+  }
+  const costValuation = roundMoney(variantCostVal);
+  const retailValuation = roundMoney(variantRetailVal);
 
   return {
     windowLabel: bounds.label,
@@ -677,7 +710,7 @@ export async function queryAdminOverviewMetrics(
       healthyCount: Math.max(0, totalActiveSkus - lowStockCount),
       lowStockCount,
       outOfStockCount: Number(invRow?.oos_cnt ?? 0),
-      totalUnits: Number(invRow?.total_units ?? 0),
+      totalUnits: totalVariantUnits,
       costValuation,
       retailValuation,
       potentialProfit: roundMoney(Math.max(0, retailValuation - costValuation)),

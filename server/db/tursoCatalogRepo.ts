@@ -2,7 +2,6 @@ import type { Client, InValue } from '@libsql/client/web';
 import {
   SEED_BANNERS,
   SEED_CATEGORIES,
-  SEED_COUPONS,
   SEED_DELIVERY_ZONES,
   SEED_PRODUCTS,
   SEED_STAFF,
@@ -14,7 +13,6 @@ import {
   normalizeProductPricingAndStock,
   roundMoney,
 } from '../../src/utils/pricing.ts';
-import { mergeStaffWithSeed } from '../../src/utils/deliveryAuth.ts';
 import type {
   AuditLogEntry,
   Banner,
@@ -50,13 +48,12 @@ import {
   rowToRefund,
   rowToStaff,
   safeJsonParse,
+  toPublicProduct,
 } from './mappers.ts';
 import { makeServerId } from './cryptoWeb.ts';
 import { bumpSyncVersion, ensureDatabaseReady } from './seedAndBootstrap.ts';
 import { queryAdminOverviewMetrics } from './overviewMetrics.ts';
 import type { DashboardDateRange } from '../../src/utils/dashboardAnalytics.ts';
-
-export const BOOTSTRAPPED_OWNER_EMAIL = 'abhinavgaikwad063@gmail.com';
 
 export interface VerifiedStaffActor {
   uid: string;
@@ -131,12 +128,13 @@ export class TursoCatalogRepo {
   public async getAllStaff(): Promise<StaffMember[]> {
     await ensureDatabaseReady(this.db);
     const res = await this.db.execute({ sql: `SELECT * FROM staff`, args: [] });
-    return mergeStaffWithSeed(res.rows.map(rowToStaff), SEED_STAFF);
+    return res.rows.map(rowToStaff);
   }
 
   public async getPublicCatalogPayload(productLimit = 120) {
     await ensureDatabaseReady(this.db);
     const safeLimit = Math.max(20, Math.min(300, productLimit));
+    const nowIso = new Date().toISOString();
     const [
       catRes,
       prodRes,
@@ -149,15 +147,15 @@ export class TursoCatalogRepo {
       notRes,
       verRes,
     ] = await Promise.all([
-      this.db.execute({ sql: `SELECT * FROM categories ORDER BY sort_order ASC`, args: [] }),
+      this.db.execute({ sql: `SELECT * FROM categories WHERE active = 1 ORDER BY sort_order ASC`, args: [] }),
       this.db.execute({
-        sql: `SELECT * FROM products WHERE archived = 0 ORDER BY is_popular DESC, is_best_seller DESC, is_featured_offer DESC, created_at ASC LIMIT ?`,
+        sql: `SELECT * FROM products WHERE archived = 0 AND active = 1 ORDER BY is_popular DESC, is_best_seller DESC, is_featured_offer DESC, created_at ASC LIMIT ?`,
         args: [safeLimit],
       }),
-      this.db.execute({ sql: `SELECT COUNT(*) AS cnt FROM products WHERE archived = 0`, args: [] }),
-      this.db.execute({ sql: `SELECT * FROM banners ORDER BY sort_order ASC`, args: [] }),
-      this.db.execute({ sql: `SELECT * FROM coupons`, args: [] }),
-      this.db.execute({ sql: `SELECT * FROM delivery_zones`, args: [] }),
+      this.db.execute({ sql: `SELECT COUNT(*) AS cnt FROM products WHERE archived = 0 AND active = 1`, args: [] }),
+      this.db.execute({ sql: `SELECT * FROM banners WHERE active = 1 ORDER BY sort_order ASC`, args: [] }),
+      this.db.execute({ sql: `SELECT * FROM coupons WHERE active = 1 AND expires_at > ?`, args: [nowIso] }),
+      this.db.execute({ sql: `SELECT * FROM delivery_zones WHERE active = 1`, args: [] }),
       this.db.execute({ sql: `SELECT data_json FROM store_settings WHERE id = 'default' LIMIT 1`, args: [] }),
       this.db.execute({
         sql: `SELECT product_id, COUNT(*) AS cnt FROM restock_requests GROUP BY product_id`,
@@ -179,12 +177,12 @@ export class TursoCatalogRepo {
     }
 
     return {
-      products: prodRes.rows.map(rowToProduct),
+      products: prodRes.rows.map((r) => toPublicProduct(rowToProduct(r))),
       totalProducts: Number(prodCountRes.rows[0]?.cnt ?? prodRes.rows.length),
-      categories: catRes.rows.length > 0 ? catRes.rows.map(rowToCategory) : SEED_CATEGORIES,
-      banners: banRes.rows.length > 0 ? banRes.rows.map(rowToBanner) : SEED_BANNERS,
-      coupons: cpnRes.rows.length > 0 ? cpnRes.rows.map(rowToCoupon) : SEED_COUPONS,
-      deliveryZones: zoneRes.rows.length > 0 ? zoneRes.rows.map(rowToDeliveryZone) : SEED_DELIVERY_ZONES,
+      categories: catRes.rows.length > 0 ? catRes.rows.map(rowToCategory) : SEED_CATEGORIES.filter((c) => c.active),
+      banners: banRes.rows.length > 0 ? banRes.rows.map(rowToBanner) : SEED_BANNERS.filter((b) => b.active),
+      coupons: cpnRes.rows.map(rowToCoupon),
+      deliveryZones: zoneRes.rows.length > 0 ? zoneRes.rows.map(rowToDeliveryZone) : SEED_DELIVERY_ZONES.filter((z) => z.active),
       storeSettings:
         setRes.rows.length > 0
           ? safeJsonParse<StoreSettings>(setRes.rows[0].data_json, SEED_STORE_SETTINGS)
@@ -1211,7 +1209,8 @@ export class TursoCatalogRepo {
               label = excluded.label, full_name = excluded.full_name, phone = excluded.phone,
               house_flat = excluded.house_flat, street = excluded.street, area = excluded.area,
               city = excluded.city, pincode = excluded.pincode, landmark = excluded.landmark,
-              instructions = excluded.instructions, is_default = excluded.is_default, updated_at = excluded.updated_at`,
+              instructions = excluded.instructions, is_default = excluded.is_default, updated_at = excluded.updated_at
+            WHERE addresses.user_id = excluded.user_id`,
       args: [
         clean.id,
         clean.userId,
@@ -1434,7 +1433,7 @@ export class TursoCatalogRepo {
       updated.push('storeSettings');
     }
     if (actor.role === 'owner' && Array.isArray(payload.staff)) {
-      for (const s of mergeStaffWithSeed(payload.staff, SEED_STAFF)) {
+      for (const s of payload.staff) {
         await this.upsertStaffMember(s, actor);
       }
       updated.push('staff');

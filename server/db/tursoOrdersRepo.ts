@@ -50,7 +50,6 @@ import {
   makeServerId,
   randomHex,
   randomIntRange,
-  randomSixDigitCode,
   safeTimingEqual,
   signSessionToken,
 } from './cryptoWeb.ts';
@@ -65,10 +64,11 @@ export interface VerifiedDriverSession {
   exp: number;
 }
 
-export interface VerifiedCustomerSession {
-  phone: string;
-  name?: string;
-  exp: number;
+export class InsufficientStockError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'InsufficientStockError';
+  }
 }
 
 export interface TursoServiceConfig {
@@ -160,29 +160,61 @@ export class TursoStoreService extends TursoCatalogRepo {
       const prod = rowToProduct(prodRes.rows[0]);
       const matchingItems = order.itemsSnapshot.filter((i) => i.productId === pid);
       const prevTopStock = prod.stockQty;
+      const movementRows: Array<{
+        variantId: string | null;
+        variantLabel: string | null;
+        delta: number;
+        prevStock: number;
+        newStock: number;
+      }> = [];
 
       const nextVariants = prod.variants.map((v) => {
         const qtyForVariant = matchingItems
           .filter((i) => i.variantId === v.id)
           .reduce((sum, i) => sum + i.quantity, 0);
         if (qtyForVariant === 0) return v;
+        if (direction === 'deduct' && v.stockQty < qtyForVariant) {
+          throw new InsufficientStockError(
+            `Not enough stock for ${prod.name} (${v.label}): only ${v.stockQty} left, need ${qtyForVariant}.`
+          );
+        }
         const delta = direction === 'deduct' ? -qtyForVariant : qtyForVariant;
-        return { ...v, stockQty: Math.max(0, v.stockQty + delta) };
+        const nextStock = Math.max(0, v.stockQty + delta);
+        movementRows.push({
+          variantId: v.id,
+          variantLabel: v.label,
+          delta,
+          prevStock: v.stockQty,
+          newStock: nextStock,
+        });
+        return { ...v, stockQty: nextStock };
       });
+
+      const totalQty = matchingItems.reduce((sum, i) => sum + i.quantity, 0);
+      if (movementRows.length === 0 && direction === 'deduct' && prevTopStock < totalQty) {
+        throw new InsufficientStockError(
+          `Not enough stock for ${prod.name}: only ${prevTopStock} left, need ${totalQty}.`
+        );
+      }
 
       const nextTopStock =
         nextVariants.length > 0
           ? nextVariants.reduce((maxQ, v) => Math.max(maxQ, v.stockQty), 0)
           : Math.max(
               0,
-              prevTopStock +
-                matchingItems.reduce(
-                  (sum, i) => sum + (direction === 'deduct' ? -i.quantity : i.quantity),
-                  0
-                )
+              prevTopStock + (direction === 'deduct' ? -totalQty : totalQty)
             );
 
-      const totalQty = matchingItems.reduce((sum, i) => sum + i.quantity, 0);
+      if (movementRows.length === 0) {
+        movementRows.push({
+          variantId: matchingItems[0]?.variantId || null,
+          variantLabel: matchingItems[0]?.variantLabel || null,
+          delta: direction === 'deduct' ? -totalQty : totalQty,
+          prevStock: prevTopStock,
+          newStock: nextTopStock,
+        });
+      }
+
       const nextProd = normalizeProductPricingAndStock({
         ...prod,
         stockQty: nextTopStock,
@@ -195,28 +227,30 @@ export class TursoStoreService extends TursoCatalogRepo {
         args: [nextProd.stockQty, JSON.stringify(nextProd.variants), now, nextProd.id],
       });
 
-      await tx.execute({
-        sql: `INSERT INTO inventory_movements (
-                id, product_id, product_name, variant_id, variant_label, type, quantity_delta,
-                previous_stock, new_stock, reason, actor_uid, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        args: [
-          makeServerId('mov'),
-          prod.id,
-          prod.name,
-          matchingItems[0]?.variantId || null,
-          matchingItems[0]?.variantLabel || null,
-          direction === 'deduct' ? 'order_deduct' : 'order_restock',
-          direction === 'deduct' ? -totalQty : totalQty,
-          prevTopStock,
-          nextProd.stockQty,
-          direction === 'deduct'
-            ? `Order ${order.orderNumber} confirmed`
-            : `Order ${order.orderNumber} cancelled / restocked`,
-          actorUid,
-          now,
-        ],
-      });
+      for (const mv of movementRows) {
+        await tx.execute({
+          sql: `INSERT INTO inventory_movements (
+                  id, product_id, product_name, variant_id, variant_label, type, quantity_delta,
+                  previous_stock, new_stock, reason, actor_uid, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            makeServerId('mov'),
+            prod.id,
+            prod.name,
+            mv.variantId,
+            mv.variantLabel,
+            direction === 'deduct' ? 'order_deduct' : 'order_restock',
+            mv.delta,
+            mv.prevStock,
+            mv.newStock,
+            direction === 'deduct'
+              ? `Order ${order.orderNumber} confirmed`
+              : `Order ${order.orderNumber} cancelled / restocked`,
+            actorUid,
+            now,
+          ],
+        });
+      }
 
       if (direction === 'restock' && prevTopStock <= 0 && nextProd.stockQty > 0) {
         const waiters = await tx.execute({
@@ -237,70 +271,7 @@ export class TursoStoreService extends TursoCatalogRepo {
     return updatedProducts;
   }
 
-  // ==================== OTP & AUTH ====================
-
-  public async requestPhoneOtp(phoneInput: string): Promise<
-    { ok: true; phone: string; previewOtp: string; expiresInSeconds: number } | { ok: false; error: string }
-  > {
-    await ensureDatabaseReady(this.db);
-    const phone = normalizeIndianPhone(phoneInput);
-    if (!validateIndianPhone(phone)) {
-      return { ok: false, error: 'Enter a valid 10-digit Indian mobile number starting with 6–9.' };
-    }
-    const code = randomSixDigitCode();
-    const expiresAt = Date.now() + 5 * 60 * 1000;
-    await this.db.execute({
-      sql: `INSERT INTO otp_challenges (phone, code, expires_at, attempts) VALUES (?, ?, ?, 0)
-            ON CONFLICT(phone) DO UPDATE SET code = excluded.code, expires_at = excluded.expires_at, attempts = 0`,
-      args: [phone, code, expiresAt],
-    });
-    return { ok: true, phone, previewOtp: code, expiresInSeconds: 300 };
-  }
-
-  public async verifyPhoneOtp(
-    phoneInput: string,
-    codeInput: string,
-    nameInput?: string
-  ): Promise<{ ok: true; session: VerifiedCustomerSession; token: string } | { ok: false; error: string }> {
-    await ensureDatabaseReady(this.db);
-    const phone = normalizeIndianPhone(phoneInput);
-    const code = codeInput.trim();
-    const res = await this.db.execute({
-      sql: `SELECT code, expires_at, attempts FROM otp_challenges WHERE phone = ? LIMIT 1`,
-      args: [phone],
-    });
-    const row = res.rows[0];
-    if (!row || Number(row.expires_at) < Date.now()) {
-      await this.db.execute({ sql: `DELETE FROM otp_challenges WHERE phone = ?`, args: [phone] });
-      return { ok: false, error: 'Verification code expired. Please request a new OTP.' };
-    }
-
-    const nextAttempts = Number(row.attempts ?? 0) + 1;
-    if (nextAttempts > 5) {
-      await this.db.execute({ sql: `DELETE FROM otp_challenges WHERE phone = ?`, args: [phone] });
-      return { ok: false, error: 'Too many invalid attempts. Request a fresh OTP.' };
-    }
-
-    if (!(await safeTimingEqual(code, String(row.code)))) {
-      await this.db.execute({
-        sql: `UPDATE otp_challenges SET attempts = ? WHERE phone = ?`,
-        args: [nextAttempts, phone],
-      });
-      return { ok: false, error: 'Incorrect 6-digit OTP code. Please check and try again.' };
-    }
-
-    await this.db.execute({ sql: `DELETE FROM otp_challenges WHERE phone = ?`, args: [phone] });
-    const session: VerifiedCustomerSession = {
-      phone,
-      ...(nameInput?.trim() ? { name: nameInput.trim().slice(0, 80) } : {}),
-      exp: Date.now() + 14 * 24 * 60 * 60 * 1000,
-    };
-    const token = await signSessionToken(
-      session as unknown as Record<string, unknown>,
-      await this.getSessionSecret()
-    );
-    return { ok: true, session, token };
-  }
+  // ==================== RIDER AUTH ====================
 
   public async verifyDriverPin(phone: string, pin: string) {
     const staffList = await this.getAllStaff();
@@ -353,29 +324,7 @@ export class TursoStoreService extends TursoCatalogRepo {
     return { ok: true, session, token };
   }
 
-  // ==================== CUSTOMER WALLET & ORDERS ====================
-
-  public async getCustomerWalletBalance(params: { uid?: string | null; phone?: string | null }): Promise<number> {
-    await ensureDatabaseReady(this.db);
-    const cleanPhone = params.phone ? normalizeIndianPhone(params.phone) : '';
-    const clauses: string[] = [];
-    const args: string[] = [];
-    if (params.uid) {
-      clauses.push('user_id = ?');
-      args.push(params.uid);
-    }
-    if (cleanPhone.length === 10) {
-      clauses.push('phone = ?');
-      args.push(cleanPhone);
-    }
-    if (clauses.length === 0) return 0;
-
-    const res = await this.db.execute({
-      sql: `SELECT wallet_balance FROM customers WHERE ${clauses.join(' OR ')} LIMIT 1`,
-      args,
-    });
-    return roundMoney(Math.max(0, Number(res.rows[0]?.wallet_balance ?? 0)));
-  }
+  // ==================== CUSTOMER ORDERS ====================
 
   public async getOrdersAndFinanceForCustomer(params: { uid?: string | null; phone?: string | null }) {
     await ensureDatabaseReady(this.db);
@@ -400,8 +349,7 @@ export class TursoStoreService extends TursoCatalogRepo {
             })
           ).rows.map(rowToOrder);
 
-    const walletBalance = await this.getCustomerWalletBalance(params);
-    return { orders, walletBalance };
+    return { orders };
   }
 
   public async getDriverOrdersSnapshot(driverId: string) {
@@ -427,7 +375,6 @@ export class TursoStoreService extends TursoCatalogRepo {
     riderTip?: number;
     deliveryDayIso?: string;
     deliverySlotId?: string;
-    walletUseRequested?: boolean;
     customerIdentity?: { uid?: string | null; phone?: string | null };
   }): Promise<{
     valid: boolean;
@@ -436,7 +383,6 @@ export class TursoStoreService extends TursoCatalogRepo {
     stockErrors?: string[];
     calculation?: CartCalculationResult;
     riderTip?: number;
-    walletApplied?: number;
     payableTotal?: number;
     deliverySlotLabel?: string;
   }> {
@@ -466,25 +412,27 @@ export class TursoStoreService extends TursoCatalogRepo {
       };
     }
 
-    if (params.pincode) {
-      const supported = activeZones.some((z) => z.pincode === params.pincode?.trim() && z.active);
-      if (!supported) {
-        return {
-          valid: false,
-          statusCode: 400,
-          error: `Sorry, we do not deliver to PIN ${params.pincode}. Supported PINs: ${activeZones
-            .filter((z) => z.active)
-            .map((z) => z.pincode)
-            .join(', ')}.`,
-        };
-      }
+    const matchedZone = params.pincode
+      ? activeZones.find((z) => z.pincode === params.pincode?.trim() && z.active)
+      : undefined;
+    if (params.pincode && !matchedZone) {
+      return {
+        valid: false,
+        statusCode: 400,
+        error: `Sorry, we do not deliver to PIN ${params.pincode}. Supported PINs: ${activeZones
+          .filter((z) => z.active)
+          .map((z) => z.pincode)
+          .join(', ')}.`,
+      };
     }
 
     let resolvedSlotLabel: string | undefined;
     if (params.deliveryDayIso && params.deliverySlotId) {
+      const zoneLeadMins = matchedZone?.estimatedMins ?? activeSettings.estimatedDeliveryMins;
       const plan = generateDeliverySchedulePlan({
         openTime: activeSettings.openTime,
         closeTime: activeSettings.closeTime,
+        minLeadHours: zoneLeadMins > 0 ? zoneLeadMins / 60 : undefined,
       });
       const matchedDay = plan.days.find((d) => d.iso === params.deliveryDayIso);
       const matchedSlot = matchedDay?.slots.find((s) => s.id === params.deliverySlotId);
@@ -493,12 +441,18 @@ export class TursoStoreService extends TursoCatalogRepo {
           valid: false,
           statusCode: 400,
           error:
-            'The selected delivery slot is no longer available (3+ hours advance notice required). Please pick an open window.',
+            'The selected delivery slot is no longer available for your area lead time. Please pick an open window.',
         };
       }
       resolvedSlotLabel = matchedDay.isToday
-        ? `Today, ${matchedSlot.label} (Same-Day 3h+)`
+        ? `Today, ${matchedSlot.label} (Same-Day)`
         : `${matchedDay.shortLabel}, ${matchedSlot.label}`;
+    } else if (params.deliveryDayIso || params.deliverySlotId) {
+      return {
+        valid: false,
+        statusCode: 400,
+        error: 'Please select both a delivery day and a time slot.',
+      };
     }
 
     const riderTip = roundMoney(Math.max(0, Math.min(5000, Number(params.riderTip) || 0)));
@@ -530,20 +484,43 @@ export class TursoStoreService extends TursoCatalogRepo {
       };
     }
 
-    const totalBeforeWallet = roundMoney(calculation.grandTotal + riderTip);
-    let walletApplied = 0;
-    if (params.walletUseRequested && params.customerIdentity) {
-      const availableWallet = await this.getCustomerWalletBalance(params.customerIdentity);
-      walletApplied = roundMoney(Math.min(availableWallet, totalBeforeWallet));
+    if (calculation.appliedCoupon) {
+      const cpn = calculation.appliedCoupon;
+      if (cpn.usageLimit && cpn.usageLimit > 0) {
+        const useRes = await this.db.execute({
+          sql: `SELECT COUNT(*) AS cnt FROM orders WHERE coupon_code = ? AND status != 'Cancelled'`,
+          args: [cpn.code],
+        });
+        if (Number(useRes.rows[0]?.cnt ?? 0) >= cpn.usageLimit) {
+          return {
+            valid: false,
+            statusCode: 400,
+            error: `Coupon ${cpn.code} has reached its maximum usage limit.`,
+          };
+        }
+      }
+      if (cpn.perUserLimit && cpn.perUserLimit > 0 && params.customerIdentity?.uid) {
+        const userUseRes = await this.db.execute({
+          sql: `SELECT COUNT(*) AS cnt FROM orders WHERE coupon_code = ? AND user_id = ? AND status != 'Cancelled'`,
+          args: [cpn.code, params.customerIdentity.uid],
+        });
+        if (Number(userUseRes.rows[0]?.cnt ?? 0) >= cpn.perUserLimit) {
+          return {
+            valid: false,
+            statusCode: 400,
+            error: `You have already used coupon ${cpn.code} the maximum number of times.`,
+          };
+        }
+      }
     }
-    const payableTotal = roundMoney(Math.max(0, totalBeforeWallet - walletApplied));
+
+    const payableTotal = roundMoney(calculation.grandTotal + riderTip);
 
     return {
       valid: true,
       statusCode: 200,
       calculation,
       riderTip,
-      walletApplied,
       payableTotal,
       deliverySlotLabel: resolvedSlotLabel,
     };
@@ -563,24 +540,44 @@ export class TursoStoreService extends TursoCatalogRepo {
     pincode?: string;
     couponCode?: string;
     riderTip?: number;
-    walletUseRequested?: boolean;
     customerIdentity?: { uid?: string | null; phone?: string | null };
+    driverSession?: VerifiedDriverSession | null;
+    orderId?: string;
     orderNumber?: string;
     idempotencyKey?: string;
     method?: 'UPI' | 'UPI_QR';
-    upiId?: string;
-    payeeName?: string;
-    fallbackAmount?: number;
+    ownerUid?: string;
+    orderDraftJson?: string;
   }): Promise<{ ok: true; data: Record<string, unknown> } | { ok: false; statusCode: number; error: string }> {
     await ensureDatabaseReady(this.db);
-    let safeAmount = roundMoney(Number(params.fallbackAmount) || 0);
-    if (Array.isArray(params.cartItems) && params.cartItems.length > 0) {
+    let safeAmount = 0;
+    let resolvedOrderNumber = String(params.orderNumber || `DK-${randomIntRange(1050, 9999)}`).slice(0, 40);
+
+    if (params.driverSession && (params.orderId || params.orderNumber)) {
+      const lookupRes = params.orderId
+        ? await this.db.execute({ sql: `SELECT * FROM orders WHERE id = ? LIMIT 1`, args: [params.orderId] })
+        : await this.db.execute({
+            sql: `SELECT * FROM orders WHERE order_number = ? LIMIT 1`,
+            args: [params.orderNumber || ''],
+          });
+      if (lookupRes.rows.length === 0) {
+        return { ok: false, statusCode: 404, error: 'Assigned COD order not found.' };
+      }
+      const assignedOrder = rowToOrder(lookupRes.rows[0]);
+      if (assignedOrder.assignedDriverId !== params.driverSession.driverId) {
+        return { ok: false, statusCode: 403, error: 'Only the assigned rider can create a doorstep QR for this order.' };
+      }
+      if (assignedOrder.paymentMethod !== 'COD' || assignedOrder.paymentStatus === 'paid') {
+        return { ok: false, statusCode: 409, error: 'This order does not have a COD balance due.' };
+      }
+      safeAmount = roundMoney(assignedOrder.grandTotal);
+      resolvedOrderNumber = assignedOrder.orderNumber;
+    } else if (Array.isArray(params.cartItems) && params.cartItems.length > 0) {
       const check = await this.validateOrderRequest({
         cartItems: params.cartItems,
         pincode: params.pincode,
         couponCode: params.couponCode,
         riderTip: params.riderTip,
-        walletUseRequested: params.walletUseRequested,
         customerIdentity: params.customerIdentity,
       });
       if (!check.valid || check.payableTotal === undefined) {
@@ -591,6 +588,12 @@ export class TursoStoreService extends TursoCatalogRepo {
         };
       }
       safeAmount = check.payableTotal;
+    } else {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'Valid cart items (or an assigned COD order for a rider) are required to create a payment session.',
+      };
     }
 
     if (!Number.isFinite(safeAmount) || safeAmount <= 0 || safeAmount > 200000) {
@@ -598,7 +601,10 @@ export class TursoStoreService extends TursoCatalogRepo {
     }
 
     const paymentMethod: 'UPI' | 'UPI_QR' = params.method === 'UPI_QR' ? 'UPI_QR' : 'UPI';
-    const safeOrderNumber = String(params.orderNumber || `DK-${randomIntRange(1050, 9999)}`).slice(0, 40);
+    const safeOrderNumber = resolvedOrderNumber;
+    const ownerUid =
+      params.ownerUid ||
+      (params.driverSession ? `driver:${params.driverSession.driverId}` : params.customerIdentity?.uid || '');
     const safeIdemKey = String(params.idempotencyKey || `${safeOrderNumber}-${paymentMethod}-${safeAmount}`).slice(0, 128);
 
     const existingRes = await this.db.execute({
@@ -607,7 +613,10 @@ export class TursoStoreService extends TursoCatalogRepo {
     });
     if (existingRes.rows.length > 0) {
       const existing = rowToPaymentIntent(existingRes.rows[0]);
-      if (Math.abs(existing.amountInr - safeAmount) <= 0.01) {
+      if (
+        Math.abs(existing.amountInr - safeAmount) <= 0.01 &&
+        (!existing.ownerUid || !ownerUid || existing.ownerUid === ownerUid)
+      ) {
         return {
           ok: true,
           data: {
@@ -650,14 +659,8 @@ export class TursoStoreService extends TursoCatalogRepo {
     }
 
     const settings = await this.getStoreSettings();
-    const requestedVpa = typeof params.upiId === 'string' ? params.upiId.trim() : '';
-    const storeVpa = settings.upiId || this.envUpiId;
-    const merchantVpa =
-      requestedVpa && requestedVpa.toLowerCase() !== 'taazamart@upi' ? requestedVpa : storeVpa;
-    const merchantPayeeName =
-      typeof params.payeeName === 'string' && params.payeeName.trim().length > 0
-        ? params.payeeName.trim().slice(0, 60)
-        : settings.upiPayeeName || this.envUpiName;
+    const merchantVpa = (settings.upiId || this.envUpiId).trim();
+    const merchantPayeeName = (settings.upiPayeeName || this.envUpiName).trim().slice(0, 60);
 
     const upiUri = generateUpiUri({
       upiId: merchantVpa,
@@ -696,6 +699,8 @@ export class TursoStoreService extends TursoCatalogRepo {
         : {}),
       upiUri,
       upiAppUris,
+      ...(ownerUid ? { ownerUid } : {}),
+      ...(params.orderDraftJson ? { orderDraftJson: params.orderDraftJson } : {}),
       createdAt: new Date().toISOString(),
     };
 
@@ -703,8 +708,8 @@ export class TursoStoreService extends TursoCatalogRepo {
       sql: `INSERT INTO payment_intents (
               gateway_order_id, idempotency_key, order_number, amount_paise, amount_inr, method,
               status, is_demo_mode, demo_settlement_json, payment_id, transaction_ref,
-              upi_uri, upi_app_uris_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              upi_uri, upi_app_uris_json, owner_uid, order_draft_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       args: [
         intent.gatewayOrderId,
         intent.idempotencyKey,
@@ -719,6 +724,8 @@ export class TursoStoreService extends TursoCatalogRepo {
         null,
         intent.upiUri,
         JSON.stringify(intent.upiAppUris),
+        intent.ownerUid || null,
+        intent.orderDraftJson || null,
         intent.createdAt,
       ],
     });
@@ -829,7 +836,11 @@ export class TursoStoreService extends TursoCatalogRepo {
     };
   }
 
-  public async submitUtrReference(gatewayOrderId: string, utrNumber: string) {
+  public async submitUtrReference(
+    gatewayOrderId: string,
+    utrNumber: string,
+    ownerUid?: string
+  ) {
     await ensureDatabaseReady(this.db);
     const cleanOrderId = gatewayOrderId.trim();
     const cleanUtr = utrNumber.trim();
@@ -846,6 +857,9 @@ export class TursoStoreService extends TursoCatalogRepo {
     const intent = await this.getPaymentIntentStatus(cleanOrderId);
     if (!intent) {
       return { statusCode: 404, body: { accepted: false, error: 'Payment session not found or expired.' } };
+    }
+    if (intent.ownerUid && (!ownerUid || intent.ownerUid !== ownerUid)) {
+      return { statusCode: 403, body: { accepted: false, error: 'You do not own this payment session.' } };
     }
 
     const utrKey = `UTR-${cleanUtr}`;
@@ -922,6 +936,51 @@ export class TursoStoreService extends TursoCatalogRepo {
         });
       }
       await this.db.batch(stmts, 'write');
+
+      // Recover order automatically if the customer closed their browser before /verify finished
+      if (intent.orderDraftJson) {
+        const existingOrd = await this.db.execute({
+          sql: `SELECT id FROM orders WHERE gateway_order_id = ? LIMIT 1`,
+          args: [gatewayOrderId],
+        });
+        if (existingOrd.rows.length === 0) {
+          try {
+            const draft = JSON.parse(intent.orderDraftJson) as {
+              customerName?: string;
+              customerPhone?: string;
+              deliveryAddress?: DeliveryAddress;
+              cartItems?: CartItem[];
+              couponCode?: string;
+              riderTip?: number;
+              deliveryDayIso?: string;
+              deliverySlotId?: string;
+              deliverySlotLabel?: string;
+              paymentMethod?: PaymentMethod;
+              idempotencyKey?: string;
+              customerIdentity?: { uid?: string | null; email?: string | null };
+            };
+            if (draft.deliveryAddress && Array.isArray(draft.cartItems) && draft.cartItems.length > 0 && draft.customerPhone) {
+              await this.createAuthoritativeOrder({
+                customerName: draft.customerName || 'Customer',
+                customerPhone: draft.customerPhone,
+                deliveryAddress: draft.deliveryAddress,
+                cartItems: draft.cartItems,
+                couponCode: draft.couponCode,
+                paymentMethod: draft.paymentMethod === 'UPI_QR' ? 'UPI_QR' : 'UPI',
+                gatewayOrderId,
+                idempotencyKey: draft.idempotencyKey || `wh-${gatewayOrderId}`,
+                riderTip: draft.riderTip,
+                deliveryDayIso: draft.deliveryDayIso,
+                deliverySlotId: draft.deliverySlotId,
+                deliverySlotLabel: draft.deliverySlotLabel,
+                customerIdentity: draft.customerIdentity,
+              });
+            }
+          } catch (err) {
+            console.error('Webhook draft order recovery failed:', gatewayOrderId, err);
+          }
+        }
+      }
     } else if (event === 'payment.failed' && intent.status === 'created') {
       await this.db.execute({
         sql: `UPDATE payment_intents SET status = 'failed' WHERE gateway_order_id = ?`,
@@ -945,7 +1004,6 @@ export class TursoStoreService extends TursoCatalogRepo {
     deliveryDayIso?: string;
     deliverySlotId?: string;
     deliverySlotLabel?: string;
-    walletUseRequested?: boolean;
     customerIdentity?: { uid?: string | null; email?: string | null; phone?: string | null };
   }) {
     await ensureDatabaseReady(this.db);
@@ -955,6 +1013,14 @@ export class TursoStoreService extends TursoCatalogRepo {
     });
     if (existingRes.rows.length > 0) {
       const existing = rowToOrder(existingRes.rows[0]);
+      const callerUid = params.customerIdentity?.uid || '';
+      if (existing.userId && callerUid && existing.userId !== callerUid) {
+        return {
+          ok: false,
+          statusCode: 409,
+          error: 'This order reference key belongs to another account. Please retry checkout.',
+        };
+      }
       const payRes = await this.db.execute({
         sql: `SELECT * FROM payments WHERE order_id = ? LIMIT 1`,
         args: [existing.id],
@@ -965,9 +1031,6 @@ export class TursoStoreService extends TursoCatalogRepo {
         order: existing,
         payment: payRes.rows.length > 0 ? rowToPayment(payRes.rows[0]) : undefined,
         updatedProducts: [] as Product[],
-        walletBalance: await this.getCustomerWalletBalance(
-          params.customerIdentity || { phone: existing.customerPhone }
-        ),
       };
     }
 
@@ -980,7 +1043,6 @@ export class TursoStoreService extends TursoCatalogRepo {
       riderTip: params.riderTip,
       deliveryDayIso: params.deliveryDayIso,
       deliverySlotId: params.deliverySlotId,
-      walletUseRequested: params.walletUseRequested,
       customerIdentity: params.customerIdentity,
     });
     if (!validation.valid || !validation.calculation) {
@@ -990,14 +1052,13 @@ export class TursoStoreService extends TursoCatalogRepo {
     const activeSettings = await this.getStoreSettings();
     const calc = validation.calculation;
     const riderTip = validation.riderTip || 0;
-    const walletUsed = validation.walletApplied || 0;
     const payableTotal = validation.payableTotal ?? roundMoney(calc.grandTotal + riderTip);
 
     let resolvedPaymentStatus: Order['paymentStatus'] = 'cod_pending';
     let paymentTransactionId = '';
     let isDemoPayment = false;
     let resolvedOrderNumber = `DK-${randomIntRange(1050, 9999)}`;
-    let historyNote = 'Cash on Delivery selected';
+    let historyNote = 'Cash on Delivery selected (stock reserved upon store acceptance)';
 
     if (params.paymentMethod === 'COD') {
       if (!activeSettings.codEnabled) {
@@ -1007,70 +1068,74 @@ export class TursoStoreService extends TursoCatalogRepo {
       if (!activeSettings.upiEnabled) {
         return { ok: false, statusCode: 400, error: 'UPI payment is currently disabled.' };
       }
-      if (payableTotal === 0 && walletUsed > 0) {
+      const intent = params.gatewayOrderId
+        ? await this.getPaymentIntentStatus(params.gatewayOrderId)
+        : null;
+      if (!intent) {
+        return {
+          ok: false,
+          statusCode: 402,
+          error: 'Missing verified UPI payment session. Please retry UPI verification.',
+        };
+      }
+      if (Math.abs(intent.amountInr - payableTotal) > 0.05) {
+        return {
+          ok: false,
+          statusCode: 409,
+          error: `Payment amount mismatch (expected ₹${payableTotal.toFixed(2)}, got ₹${intent.amountInr.toFixed(2)}). Please refresh payment session.`,
+        };
+      }
+      if (intent.status === 'paid') {
         resolvedPaymentStatus = 'paid';
-        paymentTransactionId = `WALLET-${makeServerId('tx').slice(-8).toUpperCase()}`;
-        historyNote = 'Paid in full using Dhanlaxmi Money Store Credit';
+        paymentTransactionId = intent.transactionRef || '';
+        isDemoPayment = intent.isDemoMode;
+        resolvedOrderNumber = intent.orderNumber || resolvedOrderNumber;
+        historyNote = intent.isDemoMode ? 'Verified in Isolated Demo UPI Mode' : 'Verified UPI payment received';
+      } else if (intent.status === 'pending_utr') {
+        resolvedPaymentStatus = 'pending';
+        paymentTransactionId = intent.transactionRef || '';
+        isDemoPayment = false;
+        resolvedOrderNumber = intent.orderNumber || resolvedOrderNumber;
+        historyNote = 'UPI app payment UTR submitted — awaiting store verification';
       } else {
-        const intent = params.gatewayOrderId
-          ? await this.getPaymentIntentStatus(params.gatewayOrderId)
-          : null;
-        if (!intent) {
-          return {
-            ok: false,
-            statusCode: 402,
-            error: 'Missing verified UPI payment session. Please retry UPI verification.',
-          };
-        }
-        if (Math.abs(intent.amountInr - payableTotal) > 0.05) {
-          return {
-            ok: false,
-            statusCode: 409,
-            error: `Payment amount mismatch (expected ₹${payableTotal.toFixed(2)}, got ₹${intent.amountInr.toFixed(2)}). Please refresh payment session.`,
-          };
-        }
-        if (intent.status === 'paid') {
-          resolvedPaymentStatus = 'paid';
-          paymentTransactionId = intent.transactionRef || '';
-          isDemoPayment = intent.isDemoMode;
-          resolvedOrderNumber = intent.orderNumber || resolvedOrderNumber;
-          historyNote = intent.isDemoMode ? 'Verified in Isolated Demo UPI Mode' : 'Verified UPI payment received';
-        } else if (intent.status === 'pending_utr') {
-          resolvedPaymentStatus = 'pending';
-          paymentTransactionId = intent.transactionRef || '';
-          isDemoPayment = false;
-          resolvedOrderNumber = intent.orderNumber || resolvedOrderNumber;
-          historyNote = 'UPI app payment UTR submitted — awaiting store verification';
-        } else {
-          return {
-            ok: false,
-            statusCode: 402,
-            error: 'Complete UPI payment verification or submit your 12-digit UTR before placing the order.',
-          };
-        }
+        return {
+          ok: false,
+          statusCode: 402,
+          error: 'Complete UPI payment verification or submit your 12-digit UTR before placing the order.',
+        };
       }
     }
 
     const now = new Date().toISOString();
     const orderId = makeServerId('ord');
     const shouldDeductNow = resolvedPaymentStatus === 'paid';
-    const userId = params.customerIdentity?.uid || `cust-${cleanPhone}`;
+    const userId = params.customerIdentity?.uid || `guest-${orderId}`;
+    const costProducts = await this.getProductsByIds(calc.items.map((i) => i.productId));
+    const costMap = new Map(costProducts.map((p) => [p.id, p]));
 
-    const itemsSnapshot = calc.items.map((item, idx) => ({
-      id: `${orderId}-li-${idx + 1}`,
-      orderId,
-      productId: item.productId,
-      productName: item.productName,
-      brand: item.brand,
-      variantId: item.variantId,
-      variantLabel: item.variantLabel,
-      imageUrl: item.imageUrl,
-      quantity: item.quantity,
-      mrp: item.mrp,
-      unitPrice: item.unitPrice,
-      taxPercent: item.taxPercent,
-      lineTotal: item.lineTotal,
-    }));
+    const itemsSnapshot = calc.items.map((item, idx) => {
+      const prod = costMap.get(item.productId);
+      const unitCost =
+        prod && prod.sellingPrice > 0
+          ? roundMoney((item.unitPrice / prod.sellingPrice) * prod.purchasePrice)
+          : roundMoney(item.unitPrice * 0.78);
+      return {
+        id: `${orderId}-li-${idx + 1}`,
+        orderId,
+        productId: item.productId,
+        productName: item.productName,
+        brand: item.brand,
+        variantId: item.variantId,
+        variantLabel: item.variantLabel,
+        imageUrl: item.imageUrl,
+        quantity: item.quantity,
+        mrp: item.mrp,
+        unitPrice: item.unitPrice,
+        unitCost,
+        taxPercent: item.taxPercent,
+        lineTotal: item.lineTotal,
+      };
+    });
 
     const order: Order = {
       id: orderId,
@@ -1090,7 +1155,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       deliveryFee: calc.deliveryFee,
       taxTotal: calc.taxTotal,
       ...(riderTip > 0 ? { riderTip } : {}),
-      ...(walletUsed > 0 ? { walletUsed } : {}),
+      refundedAmount: 0,
       grandTotal: payableTotal,
       paymentMethod: params.paymentMethod,
       paymentStatus: resolvedPaymentStatus,
@@ -1158,8 +1223,8 @@ export class TursoStoreService extends TursoCatalogRepo {
           order.deliveryFee,
           order.taxTotal,
           order.riderTip ?? null,
-          order.walletUsed ?? null,
-          null,
+          0,
+          0,
           order.grandTotal,
           order.paymentMethod,
           order.paymentStatus,
@@ -1219,10 +1284,8 @@ export class TursoStoreService extends TursoCatalogRepo {
         sql: `SELECT * FROM customers WHERE phone = ? LIMIT 1`,
         args: [cleanPhone],
       });
-      let nextWalletBalance = 0;
       if (custRes.rows.length > 0) {
         const cur = rowToCustomer(custRes.rows[0]);
-        nextWalletBalance = roundMoney(Math.max(0, (cur.walletBalance || 0) - walletUsed));
         const nextAddresses = [
           order.deliveryAddress,
           ...cur.addresses.filter((a) => a.houseFlat !== order.deliveryAddress.houseFlat),
@@ -1235,12 +1298,11 @@ export class TursoStoreService extends TursoCatalogRepo {
           addresses: nextAddresses,
           totalOrders: cur.totalOrders + 1,
           totalSpent: roundMoney(cur.totalSpent + order.grandTotal),
-          walletBalance: nextWalletBalance,
           lastOrderAt: now,
           updatedAt: now,
         };
         await tx.execute({
-          sql: `UPDATE customers SET user_id = ?, name = ?, email = ?, addresses_json = ?, total_orders = ?, total_spent = ?, wallet_balance = ?, last_order_at = ?, search_text = ?, updated_at = ? WHERE id = ?`,
+          sql: `UPDATE customers SET user_id = ?, name = ?, email = ?, addresses_json = ?, total_orders = ?, total_spent = ?, last_order_at = ?, search_text = ?, updated_at = ? WHERE id = ?`,
           args: [
             updatedCust.userId || null,
             updatedCust.name,
@@ -1248,7 +1310,6 @@ export class TursoStoreService extends TursoCatalogRepo {
             JSON.stringify(updatedCust.addresses),
             updatedCust.totalOrders,
             updatedCust.totalSpent,
-            nextWalletBalance,
             now,
             buildCustomerSearchText(updatedCust),
             now,
@@ -1265,7 +1326,6 @@ export class TursoStoreService extends TursoCatalogRepo {
           addresses: [order.deliveryAddress],
           totalOrders: 1,
           totalSpent: order.grandTotal,
-          walletBalance: 0,
           lastOrderAt: now,
           createdAt: now,
           updatedAt: now,
@@ -1307,10 +1367,12 @@ export class TursoStoreService extends TursoCatalogRepo {
         order,
         payment: paymentRecord,
         updatedProducts,
-        walletBalance: nextWalletBalance,
       };
     } catch (err) {
       await tx.rollback().catch(() => {});
+      if (err instanceof InsufficientStockError) {
+        return { ok: false, statusCode: 409, error: err.message };
+      }
       throw err;
     }
   }
@@ -1325,6 +1387,75 @@ export class TursoStoreService extends TursoCatalogRepo {
     reason?: string;
   }) {
     await ensureDatabaseReady(this.db);
+    // Pre-fetch order to run live Razorpay bank refund outside SQL write transaction if needed
+    const preRes = await this.db.execute({ sql: `SELECT * FROM orders WHERE id = ? LIMIT 1`, args: [params.orderId] });
+    if (preRes.rows.length === 0) {
+      return { ok: false, statusCode: 404, error: 'Order not found.' };
+    }
+    const preOrder = rowToOrder(preRes.rows[0]);
+    const customerCancellableStatuses: OrderStatus[] = ['Order Placed', 'Order Accepted', 'Processing'];
+    if (params.isCustomerSelf) {
+      const ownsByUid = Boolean(params.actorUid && preOrder.userId === params.actorUid);
+      if (!ownsByUid) {
+        return { ok: false, statusCode: 403, error: 'You can only cancel your own orders.' };
+      }
+      if (!customerCancellableStatuses.includes(preOrder.status)) {
+        return {
+          ok: false,
+          statusCode: 409,
+          error: 'Orders cannot be cancelled once packed for delivery.',
+        };
+      }
+    } else if (!canTransitionOrderStatus(preOrder.status, 'Cancelled', params.actorRole === 'owner')) {
+      return { ok: false, statusCode: 409, error: `Cannot cancel order in ${preOrder.status} stage.` };
+    }
+
+    const refundableBalance = roundMoney(Math.max(0, preOrder.grandTotal - (preOrder.refundedAmount || 0)));
+    const needsBankRefund = preOrder.paymentStatus === 'paid' && preOrder.paymentMethod !== 'COD' && refundableBalance > 0;
+    let autoRefundRecord: RefundRecord | undefined;
+    let autoRefundSucceeded = false;
+
+    if (
+      needsBankRefund &&
+      this.isLiveRazorpay &&
+      !preOrder.isDemoPayment &&
+      preOrder.paymentTransactionId?.startsWith('pay_')
+    ) {
+      try {
+        const rzpRes = await fetch(
+          `https://api.razorpay.com/v1/payments/${encodeURIComponent(preOrder.paymentTransactionId)}/refund`,
+          {
+            method: 'POST',
+            headers: {
+              Authorization: encodeBasicAuth(this.razorpayKeyId, this.razorpayKeySecret),
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({
+              amount: Math.round(refundableBalance * 100),
+              notes: { reason: params.reason || 'Order cancelled', orderNumber: preOrder.orderNumber },
+            }),
+          }
+        );
+        if (rzpRes.ok) {
+          const rzpJson = (await rzpRes.json()) as { id?: string };
+          autoRefundSucceeded = true;
+          autoRefundRecord = {
+            id: rzpJson.id || `rfnd_live_${randomHex(5)}`,
+            orderId: preOrder.id,
+            orderNumber: preOrder.orderNumber,
+            amount: refundableBalance,
+            reason: params.reason || 'Cancelled prepaid order — refunded to bank via Razorpay',
+            status: 'processed',
+            initiatedBy: params.actorUid,
+            isDemoMode: false,
+            createdAt: new Date().toISOString(),
+          };
+        }
+      } catch {
+        autoRefundSucceeded = false;
+      }
+    }
+
     const tx = await this.db.transaction('write');
     try {
       const res = await tx.execute({ sql: `SELECT * FROM orders WHERE id = ? LIMIT 1`, args: [params.orderId] });
@@ -1333,29 +1464,6 @@ export class TursoStoreService extends TursoCatalogRepo {
         return { ok: false, statusCode: 404, error: 'Order not found.' };
       }
       const target = rowToOrder(res.rows[0]);
-
-      if (params.isCustomerSelf) {
-        const ownsByUid = Boolean(params.actorUid && target.userId === params.actorUid);
-        const ownsByPhone = Boolean(
-          params.customerPhone &&
-            normalizeIndianPhone(target.customerPhone) === normalizeIndianPhone(params.customerPhone)
-        );
-        if (!ownsByUid && !ownsByPhone) {
-          await tx.rollback();
-          return { ok: false, statusCode: 403, error: 'You can only cancel your own orders.' };
-        }
-        if (target.status !== 'Order Placed') {
-          await tx.rollback();
-          return {
-            ok: false,
-            statusCode: 409,
-            error: 'Only newly placed orders can be cancelled by customers.',
-          };
-        }
-      } else if (!canTransitionOrderStatus(target.status, 'Cancelled', params.actorRole === 'owner')) {
-        await tx.rollback();
-        return { ok: false, statusCode: 409, error: `Cannot cancel order in ${target.status} stage.` };
-      }
 
       const now = new Date().toISOString();
       const updatedProducts =
@@ -1368,16 +1476,73 @@ export class TursoStoreService extends TursoCatalogRepo {
           sql: `UPDATE customers SET
                   total_orders = MAX(0, total_orders - 1),
                   total_spent = ROUND(MAX(0, total_spent - ?), 2),
-                  wallet_balance = ROUND(wallet_balance + ?, 2),
                   updated_at = ?
                 WHERE phone = ?`,
-          args: [target.grandTotal, target.walletUsed || 0, now, target.customerPhone],
+          args: [target.grandTotal, now, target.customerPhone],
         });
       }
 
+      let nextPaymentStatus = target.paymentStatus;
+      let nextRefundedAmount = roundMoney(target.refundedAmount || 0);
+      let refundRow = autoRefundRecord;
+      if (needsBankRefund) {
+        const payRes = await tx.execute({
+          sql: `SELECT id FROM payments WHERE order_id = ? LIMIT 1`,
+          args: [target.id],
+        });
+        const matchedPaymentId = payRes.rows[0]?.id ? String(payRes.rows[0].id) : undefined;
+        if (autoRefundSucceeded && refundRow) {
+          nextPaymentStatus = 'refunded';
+          nextRefundedAmount = roundMoney(target.grandTotal);
+          refundRow = { ...refundRow, ...(matchedPaymentId ? { paymentId: matchedPaymentId } : {}) };
+          await tx.execute({
+            sql: `UPDATE payments SET status = 'refunded', updated_at = ? WHERE order_id = ?`,
+            args: [now, target.id],
+          });
+        } else {
+          nextPaymentStatus = 'refund_pending';
+          refundRow = {
+            id: `rfnd_pend_${randomHex(5)}`,
+            orderId: target.id,
+            orderNumber: target.orderNumber,
+            ...(matchedPaymentId ? { paymentId: matchedPaymentId } : {}),
+            amount: refundableBalance,
+            reason: params.reason || 'Cancelled prepaid UPI order — bank refund pending',
+            status: 'pending',
+            initiatedBy: params.actorUid,
+            isDemoMode: Boolean(target.isDemoPayment),
+            createdAt: now,
+          };
+        }
+        await tx.execute({
+          sql: `INSERT INTO refunds (id, order_id, order_number, payment_id, amount, reason, status, initiated_by, is_demo_mode, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          args: [
+            refundRow.id,
+            refundRow.orderId,
+            refundRow.orderNumber,
+            refundRow.paymentId || null,
+            refundRow.amount,
+            refundRow.reason,
+            refundRow.status,
+            refundRow.initiatedBy,
+            refundRow.isDemoMode ? 1 : 0,
+            now,
+          ],
+        });
+      }
+
+      const refundSuffix =
+        nextPaymentStatus === 'refunded'
+          ? ' · Bank refund initiated'
+          : nextPaymentStatus === 'refund_pending'
+            ? ' · Bank refund marked pending'
+            : '';
       const note =
-        params.reason ||
-        (params.isCustomerSelf ? 'Cancelled by customer (stock restored)' : 'Cancelled by store admin');
+        (params.reason ||
+          (params.isCustomerSelf ? 'Cancelled by customer' : 'Cancelled by store admin')) +
+        (target.inventoryDeducted ? ' (stock restored)' : '') +
+        refundSuffix;
       const nextHistory = [
         ...target.statusHistory,
         { status: 'Cancelled' as OrderStatus, timestamp: now, note, actor: params.actorLabel },
@@ -1385,14 +1550,16 @@ export class TursoStoreService extends TursoCatalogRepo {
       const updatedOrder: Order = {
         ...target,
         status: 'Cancelled',
+        paymentStatus: nextPaymentStatus,
+        refundedAmount: nextRefundedAmount,
         inventoryDeducted: false,
         statusHistory: nextHistory,
         updatedAt: now,
       };
 
       await tx.execute({
-        sql: `UPDATE orders SET status = 'Cancelled', inventory_deducted = 0, status_history_json = ?, updated_at = ? WHERE id = ?`,
-        args: [JSON.stringify(nextHistory), now, target.id],
+        sql: `UPDATE orders SET status = 'Cancelled', payment_status = ?, refunded_amount = ?, inventory_deducted = 0, status_history_json = ?, updated_at = ? WHERE id = ?`,
+        args: [nextPaymentStatus, nextRefundedAmount, JSON.stringify(nextHistory), now, target.id],
       });
 
       await this.insertAuditTx(
@@ -1403,13 +1570,13 @@ export class TursoStoreService extends TursoCatalogRepo {
         'ORDER_CANCELLED',
         'orders',
         target.id,
-        `Cancelled ${target.orderNumber} (${target.inventoryDeducted ? 'stock restored' : 'no deduction'})`,
+        `Cancelled ${target.orderNumber} (${target.inventoryDeducted ? 'stock restored' : 'no deduction'}${refundSuffix})`,
         now
       );
       await this.bumpTxVersion(tx, 'orders_version', now);
       if (updatedProducts.length > 0) await this.bumpTxVersion(tx, 'catalog_version', now);
       await tx.commit();
-      return { ok: true, statusCode: 200, order: updatedOrder, updatedProducts };
+      return { ok: true, statusCode: 200, order: updatedOrder, updatedProducts, refund: refundRow };
     } catch (err) {
       await tx.rollback().catch(() => {});
       throw err;
@@ -1563,6 +1730,14 @@ export class TursoStoreService extends TursoCatalogRepo {
         return { ok: false, statusCode: 404, error: 'Order not found.' };
       }
       const target = rowToOrder(res.rows[0]);
+      if (target.paymentStatus === 'failed' && params.nextStatus !== 'Order Placed') {
+        await tx.rollback();
+        return {
+          ok: false,
+          statusCode: 409,
+          error: 'Payment verification failed for this order. Confirm payment or cancel instead of advancing.',
+        };
+      }
       if (!canTransitionOrderStatus(target.status, params.nextStatus, params.actor.role === 'owner')) {
         await tx.rollback();
         return { ok: false, statusCode: 409, error: `Cannot change status from ${target.status} to ${params.nextStatus}.` };
@@ -1631,6 +1806,9 @@ export class TursoStoreService extends TursoCatalogRepo {
       return { ok: true, statusCode: 200, order: nextOrder, updatedProducts };
     } catch (err) {
       await tx.rollback().catch(() => {});
+      if (err instanceof InsufficientStockError) {
+        return { ok: false, statusCode: 409, error: err.message };
+      }
       throw err;
     }
   }
@@ -1746,13 +1924,20 @@ export class TursoStoreService extends TursoCatalogRepo {
     amount: number;
     reason: string;
     cancelAndRestock?: boolean;
-    creditToWallet?: boolean;
     actor: VerifiedStaffActor;
   }) {
     await ensureDatabaseReady(this.db);
     const res = await this.db.execute({ sql: `SELECT * FROM orders WHERE id = ? LIMIT 1`, args: [params.orderId] });
     if (res.rows.length === 0) return { ok: false, statusCode: 404, error: 'Order not found.' };
     const order = rowToOrder(res.rows[0]);
+
+    if (order.paymentStatus !== 'paid' && order.paymentStatus !== 'refund_pending') {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: 'Only paid online orders or orders pending bank refund can be refunded.',
+      };
+    }
 
     const safeAmount = roundMoney(Number(params.amount));
     const alreadyRefunded = roundMoney(order.refundedAmount || 0);
@@ -1765,7 +1950,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       };
     }
 
-    const cleanReason = String(params.reason || 'Order refund').trim().slice(0, 200);
+    const cleanReason = String(params.reason || 'Bank refund').trim().slice(0, 200);
     let refundId = `rfnd_${this.isLiveRazorpay && !order.isDemoPayment ? 'live' : 'demo'}_${randomHex(5)}`;
     const isDemoRefund = !this.isLiveRazorpay || Boolean(order.isDemoPayment);
 
@@ -1820,6 +2005,10 @@ export class TursoStoreService extends TursoCatalogRepo {
     const tx = await this.db.transaction('write');
     try {
       await tx.execute({
+        sql: `UPDATE refunds SET status = 'processed', reason = ? WHERE order_id = ? AND status = 'pending'`,
+        args: [`${cleanReason} (Settled to bank)`, order.id],
+      });
+      await tx.execute({
         sql: `INSERT INTO refunds (id, order_id, order_number, payment_id, amount, reason, status, initiated_by, is_demo_mode, created_at)
               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         args: [
@@ -1846,7 +2035,7 @@ export class TursoStoreService extends TursoCatalogRepo {
         {
           status: order.status,
           timestamp: now,
-          note: `Refund ₹${safeAmount.toFixed(2)} processed (${cleanReason})${params.creditToWallet ? ' -> Credited to Dhanlaxmi Money' : ''}`,
+          note: `Bank refund ₹${safeAmount.toFixed(2)} processed (${cleanReason})`,
           actor: params.actor.email,
         },
       ];
@@ -1895,13 +2084,6 @@ export class TursoStoreService extends TursoCatalogRepo {
         });
       }
 
-      if (params.creditToWallet) {
-        await tx.execute({
-          sql: `UPDATE customers SET wallet_balance = ROUND(wallet_balance + ?, 2), updated_at = ? WHERE phone = ?`,
-          args: [safeAmount, now, order.customerPhone],
-        });
-      }
-
       await this.insertAuditTx(
         tx,
         params.actor.uid,
@@ -1910,7 +2092,7 @@ export class TursoStoreService extends TursoCatalogRepo {
         'REFUND_PROCESSED',
         'refunds',
         refund.id,
-        `Refunded ₹${safeAmount} for ${order.orderNumber}`,
+        `Bank refunded ₹${safeAmount} for ${order.orderNumber}`,
         now
       );
       await this.bumpTxVersion(tx, 'orders_version', now);
@@ -1993,12 +2175,26 @@ export class TursoStoreService extends TursoCatalogRepo {
         sql: `UPDATE orders SET status = 'Out for Delivery', inventory_deducted = 1, assigned_driver_id = ?, assigned_driver_name = ?, assigned_driver_phone = ?, status_history_json = ?, updated_at = ? WHERE id = ?`,
         args: [driver.driverId, driver.name, driver.phone, JSON.stringify(nextHistory), now, orderId],
       });
+      await this.insertAuditTx(
+        tx,
+        driver.driverId,
+        driver.email || driver.phone || driver.driverId,
+        'delivery_driver',
+        'DRIVER_CLAIMED_ORDER',
+        'orders',
+        orderId,
+        `${driver.name} claimed ${target.orderNumber}`,
+        now
+      );
       await this.bumpTxVersion(tx, 'orders_version', now);
       if (updatedProducts.length > 0) await this.bumpTxVersion(tx, 'catalog_version', now);
       await tx.commit();
       return { ok: true, statusCode: 200, order: nextOrder, driverOrder: projectOrderForDriver(nextOrder), updatedProducts };
     } catch (err) {
       await tx.rollback().catch(() => {});
+      if (err instanceof InsufficientStockError) {
+        return { ok: false, statusCode: 409, error: err.message };
+      }
       throw err;
     }
   }
@@ -2036,12 +2232,26 @@ export class TursoStoreService extends TursoCatalogRepo {
         sql: `UPDATE orders SET status = 'Out for Delivery', inventory_deducted = 1, status_history_json = ?, updated_at = ? WHERE id = ?`,
         args: [JSON.stringify(nextHistory), now, orderId],
       });
+      await this.insertAuditTx(
+        tx,
+        driver.driverId,
+        driver.email || driver.phone || driver.driverId,
+        'delivery_driver',
+        'DRIVER_STARTED_DELIVERY',
+        'orders',
+        orderId,
+        `${driver.name} started delivery for ${target.orderNumber}`,
+        now
+      );
       await this.bumpTxVersion(tx, 'orders_version', now);
       if (updatedProducts.length > 0) await this.bumpTxVersion(tx, 'catalog_version', now);
       await tx.commit();
       return { ok: true, statusCode: 200, order: nextOrder, driverOrder: projectOrderForDriver(nextOrder), updatedProducts };
     } catch (err) {
       await tx.rollback().catch(() => {});
+      if (err instanceof InsufficientStockError) {
+        return { ok: false, statusCode: 409, error: err.message };
+      }
       throw err;
     }
   }
@@ -2079,6 +2289,17 @@ export class TursoStoreService extends TursoCatalogRepo {
         sql: `UPDATE orders SET status = 'Ready for Delivery', assigned_driver_id = '', assigned_driver_name = '', assigned_driver_phone = '', status_history_json = ?, updated_at = ? WHERE id = ?`,
         args: [JSON.stringify(nextHistory), now, orderId],
       });
+      await this.insertAuditTx(
+        tx,
+        driver.driverId,
+        driver.email || driver.phone || driver.driverId,
+        'delivery_driver',
+        'DRIVER_UNCLAIMED_ORDER',
+        'orders',
+        orderId,
+        `${driver.name} returned ${target.orderNumber}${reason ? ` (${reason})` : ''}`,
+        now
+      );
       await this.bumpTxVersion(tx, 'orders_version', now);
       await tx.commit();
       return { ok: true, statusCode: 200, order: nextOrder, driverOrder: projectOrderForDriver(nextOrder) };
@@ -2115,6 +2336,17 @@ export class TursoStoreService extends TursoCatalogRepo {
         sql: `UPDATE orders SET status = 'Ready for Delivery', failure_reason = ?, status_history_json = ?, updated_at = ? WHERE id = ?`,
         args: [cleanReason, JSON.stringify(nextHistory), now, orderId],
       });
+      await this.insertAuditTx(
+        tx,
+        driver.driverId,
+        driver.email || driver.phone || driver.driverId,
+        'delivery_driver',
+        'DRIVER_DELIVERY_FAILED',
+        'orders',
+        orderId,
+        `${driver.name} reported failed attempt for ${target.orderNumber}: ${cleanReason}`,
+        now
+      );
       await this.bumpTxVersion(tx, 'orders_version', now);
       await tx.commit();
       return { ok: true, statusCode: 200, order: nextOrder, driverOrder: projectOrderForDriver(nextOrder) };
@@ -2126,6 +2358,7 @@ export class TursoStoreService extends TursoCatalogRepo {
 
   public async driverVerifyCodQr(params: {
     driver: VerifiedDriverSession;
+    orderId?: string;
     gatewayOrderId?: string;
     orderNumber?: string;
     expectedAmount: number;
@@ -2135,13 +2368,33 @@ export class TursoStoreService extends TursoCatalogRepo {
     signature?: string;
   }) {
     await ensureDatabaseReady(this.db);
-    const safeAmount = roundMoney(Number(params.expectedAmount));
+    if (!params.orderId && !params.orderNumber) {
+      return { statusCode: 400, body: { verified: false, error: 'Order ID is required to verify doorstep QR payment.' } };
+    }
+    const orderRes = params.orderId
+      ? await this.db.execute({ sql: `SELECT * FROM orders WHERE id = ? LIMIT 1`, args: [params.orderId] })
+      : await this.db.execute({ sql: `SELECT * FROM orders WHERE order_number = ? LIMIT 1`, args: [params.orderNumber || ''] });
+    if (orderRes.rows.length === 0) {
+      return { statusCode: 404, body: { verified: false, error: 'COD order not found.' } };
+    }
+    const targetOrder = rowToOrder(orderRes.rows[0]);
+    if (targetOrder.assignedDriverId !== params.driver.driverId) {
+      return { statusCode: 403, body: { verified: false, error: 'Only the assigned delivery partner can verify payment for this order.' } };
+    }
+    if (targetOrder.paymentMethod !== 'COD' || targetOrder.paymentStatus === 'paid') {
+      return { statusCode: 409, body: { verified: false, error: 'This order does not have a pending COD balance.' } };
+    }
+
+    const safeAmount = roundMoney(targetOrder.grandTotal);
     if (!Number.isFinite(safeAmount) || safeAmount <= 0 || safeAmount > 200000) {
       return { statusCode: 400, body: { verified: false, error: 'Invalid COD order amount.' } };
     }
 
     const cleanGatewayId = String(params.gatewayOrderId || '').trim();
     const intent = cleanGatewayId ? await this.getPaymentIntentStatus(cleanGatewayId) : null;
+    if (intent && intent.ownerUid && intent.ownerUid !== `driver:${params.driver.driverId}`) {
+      return { statusCode: 403, body: { verified: false, error: 'This QR payment session belongs to another rider.' } };
+    }
     if (intent && Math.abs(intent.amountInr - safeAmount) > 0.01) {
       return {
         statusCode: 409,
@@ -2168,6 +2421,16 @@ export class TursoStoreService extends TursoCatalogRepo {
     }
 
     if (cleanGatewayId && params.paymentId && params.signature) {
+      const usedSigCheck = await this.db.execute({
+        sql: `SELECT 1 FROM used_transaction_ids WHERE tx_id = ? LIMIT 1`,
+        args: [params.paymentId],
+      });
+      if (usedSigCheck.rows.length > 0) {
+        return {
+          statusCode: 409,
+          body: { verified: false, error: 'This payment reference has already been used for another order.' },
+        };
+      }
       const expectedSig = await computeHmacHex(
         `${cleanGatewayId}|${params.paymentId}`,
         await this.getPaymentSigningSecret()
@@ -2237,7 +2500,7 @@ export class TursoStoreService extends TursoCatalogRepo {
           ...(intent
             ? [
                 {
-                  sql: `UPDATE payment_intents SET status = 'paid', transaction_ref = ? WHERE gateway_order_id = ?`,
+                  sql: `UPDATE payment_intents SET status = 'pending_utr', transaction_ref = ? WHERE gateway_order_id = ?`,
                   args: [utrRef, intent.gatewayOrderId],
                 },
               ]
@@ -2249,7 +2512,7 @@ export class TursoStoreService extends TursoCatalogRepo {
         statusCode: 200,
         body: {
           verified: true,
-          mode: 'utr_verified',
+          mode: 'utr_recorded_pending_check',
           gatewayOrderId: intent?.gatewayOrderId || cleanGatewayId || null,
           transactionRef: utrRef,
           amountInr: safeAmount,
@@ -2258,21 +2521,19 @@ export class TursoStoreService extends TursoCatalogRepo {
       };
     }
 
-    if (params.driverConfirmed) {
-      const safeOrd = String(params.orderNumber || 'COD').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
-      const txRef = `QR-${safeOrd}-${randomHex(3).toUpperCase()}`;
-      if (intent) {
-        await this.db.execute({
-          sql: `UPDATE payment_intents SET status = 'paid', transaction_ref = ? WHERE gateway_order_id = ?`,
-          args: [txRef, intent.gatewayOrderId],
-        });
-      }
+    if (params.driverConfirmed && intent?.isDemoMode) {
+      const safeOrd = targetOrder.orderNumber.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
+      const txRef = `QR-UNVERIFIED-${safeOrd}-${randomHex(3).toUpperCase()}`;
+      await this.db.execute({
+        sql: `UPDATE payment_intents SET status = 'pending_utr', transaction_ref = ? WHERE gateway_order_id = ?`,
+        args: [txRef, intent.gatewayOrderId],
+      });
       return {
         statusCode: 200,
         body: {
           verified: true,
-          mode: intent?.isDemoMode ? 'demo_qr_confirmed' : 'driver_qr_confirmed',
-          gatewayOrderId: intent?.gatewayOrderId || cleanGatewayId || null,
+          mode: 'demo_qr_pending_check',
+          gatewayOrderId: intent.gatewayOrderId,
           transactionRef: txRef,
           amountInr: safeAmount,
           verifiedAt: now,
@@ -2282,7 +2543,7 @@ export class TursoStoreService extends TursoCatalogRepo {
 
     return {
       statusCode: 400,
-      body: { verified: false, error: 'Enter the 12-digit UPI UTR or confirm payment received on the customer phone.' },
+      body: { verified: false, error: 'Enter the 12-digit UPI UTR from the customer receipt before completing doorstep QR collection.' },
     };
   }
 
@@ -2377,10 +2638,14 @@ export class TursoStoreService extends TursoCatalogRepo {
       });
 
       if (isCodOrder) {
+        const autoReconciled =
+          params.collectionMethod === 'UPI_QR' &&
+          (resolvedTxRef.startsWith('pay_') || resolvedTxRef.startsWith('DEMO-QR-'));
         await tx.execute({
-          sql: `UPDATE payments SET status = 'success', transaction_ref = ?, reconciled = 1, cod_collection_method = ?, collected_by_driver_id = ?, collected_by_driver_name = ?, updated_at = ? WHERE order_id = ?`,
+          sql: `UPDATE payments SET status = 'success', transaction_ref = ?, reconciled = ?, cod_collection_method = ?, collected_by_driver_id = ?, collected_by_driver_name = ?, updated_at = ? WHERE order_id = ?`,
           args: [
             resolvedTxRef,
+            autoReconciled ? 1 : 0,
             params.collectionMethod || null,
             params.driver.driverId,
             params.driver.name,
@@ -2416,6 +2681,9 @@ export class TursoStoreService extends TursoCatalogRepo {
       };
     } catch (err) {
       await tx.rollback().catch(() => {});
+      if (err instanceof InsufficientStockError) {
+        return { ok: false, statusCode: 409, error: err.message };
+      }
       throw err;
     }
   }
