@@ -612,11 +612,20 @@
 }
 
 /* Container-queried responsive tables (responsive-table) */
+/* Keep overscroll-behavior: auto so an auto-height overflow container never traps
+   vertical touch or wheel scrolling in the middle of mobile or desktop pages. */
 .responsive-table-region {
   container: data-table / inline-size;
-  overflow: auto;
+  overflow-x: auto;
+  overflow-y: visible;
   max-inline-size: 100%;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
+}
+
+@media (max-width: 639px) {
+  .responsive-table-region {
+    overflow: visible;
+  }
 }
 
 .responsive-table {
@@ -668,14 +677,14 @@
   }
 
   .responsive-table tbody th {
-    position: sticky;
-    inset-block-start: 0;
-    z-index: 2;
+    position: static;
     background-color: rgba(249, 250, 251, 0.96);
     border-bottom: 1px solid rgba(15, 23, 42, 0.06);
     padding: 0.625rem 0.875rem;
     text-align: left;
     font-weight: 700;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .responsive-table tbody td {
@@ -686,6 +695,8 @@
     padding: 0.5rem 0.875rem;
     border-bottom: 1px solid rgba(15, 23, 42, 0.04);
     text-align: right;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .responsive-table tbody td:last-child {

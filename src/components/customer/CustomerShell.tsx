@@ -382,9 +382,9 @@ export const CustomerShell: React.FC = () => {
       {tab !== 'checkout' && (
         <header className={`blinkit-sticky-wrap ${isStickyBarStuck ? 'is-stuck' : ''}`}>
           <div className="blinkit-sticky-bar bg-white/98 backdrop-blur-md border-b border-[#EAECEF]">
-            <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2 flex items-center justify-between gap-3">
+            <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3">
               {/* Blinkit Rounded Search Input with Mic */}
-              <div className="relative flex-1 max-w-xl flex items-center">
+              <div className="relative flex-1 min-w-0 max-w-xl flex items-center">
                 <Search className="w-4 h-4 text-neutral-500 absolute left-3.5 pointer-events-none" />
                 <input
                   type="search"
@@ -438,14 +438,14 @@ export const CustomerShell: React.FC = () => {
                 })}
               </nav>
 
-              {/* Desktop Emerald Cart CTA */}
-              <div className="hidden sm:flex items-center gap-2 shrink-0">
-                <PWAInstallButton compact />
+              {/* Install App (all screens) + Desktop Emerald Cart CTA */}
+              <div className="flex items-center gap-2 shrink-0">
+                <PWAInstallButton compact mobileShort />
                 <button
                   type="button"
                   onClick={() => setCartOpen(true)}
                   aria-label={`Open shopping cart with ${cartSummary.itemCount} items`}
-                  className="blinkit-btn-primary inline-flex items-center gap-2 rounded-xl px-4 h-[40px] text-xs font-extrabold whitespace-nowrap cursor-pointer"
+                  className="hidden sm:inline-flex blinkit-btn-primary items-center gap-2 rounded-xl px-4 h-[40px] text-xs font-extrabold whitespace-nowrap cursor-pointer"
                 >
                   <ShoppingBag className="w-4 h-4" />
                   <span className="tabular-nums">
