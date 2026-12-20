@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Archive, Edit2, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { GENERATED_IMAGES } from '../../data/seedCatalog';
@@ -41,6 +41,10 @@ const IMAGE_PRESETS = [
   { label: 'Coriander (Kothimbir)', url: GENERATED_IMAGES.kolhapurKothimbir },
   { label: 'Yelakki Bananas', url: GENERATED_IMAGES.kolhapurBanana },
   { label: 'Kolhapuri Gul & Poha', url: GENERATED_IMAGES.kolhapurGulPoha },
+  { label: 'Roasted Almonds', url: GENERATED_IMAGES.roastedAlmonds },
+  { label: 'Gokul Malai Dahi', url: GENERATED_IMAGES.gokulDahi },
+  { label: 'Mustard Oil', url: GENERATED_IMAGES.mustardOil },
+  { label: 'Yelakki Bananas Photo', url: GENERATED_IMAGES.yelakkiBananas },
 ];
 
 export const AdminProducts: React.FC = () => {
@@ -69,6 +73,8 @@ export const AdminProducts: React.FC = () => {
   const [loadingPage, setLoadingPage] = useState(false);
 
   const [editing, setEditing] = useState<Product | null>(null);
+  const editDialogRef = useRef<HTMLDialogElement>(null);
+  const editTitleId = useId();
   const [productError, setProductError] = useState<string | null>(null);
   const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<Product | null>(null);
   const [deletingProduct, setDeletingProduct] = useState(false);
@@ -127,17 +133,58 @@ export const AdminProducts: React.FC = () => {
     syncVersions.catalogVersion,
   ]);
 
+  // Native <dialog> sync & light dismiss fallback for Edit Product modal (modern-web-guidance: dialog)
   useEffect(() => {
-    if (!editing && !showBulkModal) return;
+    const dlg = editDialogRef.current;
+    if (!dlg) return;
+    if (editing && !dlg.open) {
+      dlg.showModal();
+    } else if (!editing && dlg.open) {
+      dlg.close();
+    }
+  }, [editing]);
+
+  useEffect(() => {
+    const dlg = editDialogRef.current;
+    if (!dlg) return;
+    const onClose = () => {
+      dlg.returnValue = '';
+      setEditing(null);
+    };
+    dlg.addEventListener('close', onClose);
+    return () => dlg.removeEventListener('close', onClose);
+  }, []);
+
+  useEffect(() => {
+    const dlg = editDialogRef.current;
+    if (!dlg || 'closedBy' in HTMLDialogElement.prototype) return;
+    const outside = (e: PointerEvent) => {
+      const r = dlg.getBoundingClientRect();
+      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+    };
+    let pressedOutside = false;
+    const onDown = (e: PointerEvent) => {
+      pressedOutside = outside(e);
+    };
+    const onUp = (e: PointerEvent) => {
+      if (pressedOutside && outside(e)) dlg.close();
+    };
+    dlg.addEventListener('pointerdown', onDown);
+    dlg.addEventListener('pointerup', onUp);
+    return () => {
+      dlg.removeEventListener('pointerdown', onDown);
+      dlg.removeEventListener('pointerup', onUp);
+    };
+  }, [editing]);
+
+  useEffect(() => {
+    if (!showBulkModal) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (editing) setEditing(null);
-        else if (showBulkModal) setShowBulkModal(false);
-      }
+      if (e.key === 'Escape') setShowBulkModal(false);
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [editing, showBulkModal]);
+  }, [showBulkModal]);
 
   const localFiltered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -485,487 +532,602 @@ export const AdminProducts: React.FC = () => {
         />
       </div>
 
-      {/* Add/Edit Product Dialog */}
-      {editing && (
-        <div
-          className="fixed inset-0 z-50 bg-black/45 backdrop-blur-[2px] flex items-center justify-center p-4 animate-backdrop-in"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Edit Product"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setEditing(null);
-          }}
-        >
+      {/* Add/Edit Product Native <dialog> Modal */}
+      <dialog
+        ref={editDialogRef}
+        aria-labelledby={editTitleId}
+        {...({ closedby: 'any' } as Record<string, string>)}
+        className="blinkit-dialog blinkit-dialog-sheet blinkit-dialog-lg"
+      >
+        {editing && (
           <form
             onSubmit={handleSaveProduct}
-            className="apple-modal-panel rounded-3xl max-w-2xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-modal-in"
+            className="bg-white rounded-t-3xl sm:rounded-3xl border border-[#EAECEF] shadow-2xl w-full max-h-[92dvh] flex flex-col overflow-hidden"
           >
-            <div className="apple-glass px-6 py-4 border-b border-neutral-200/80 flex items-center justify-between">
-              <h2 className="text-base font-bold tracking-tight text-neutral-950">
+            <div className="bg-white px-5 sm:px-6 py-4 border-b border-[#EAECEF] flex items-center justify-between gap-3 shrink-0">
+              <h1 id={editTitleId} className="text-base font-extrabold tracking-tight text-neutral-950">
                 {editing.id ? 'Edit Product' : 'Add New Product'}
-              </h2>
+              </h1>
               <button
                 type="button"
                 aria-label="Close product dialog"
                 onClick={() => setEditing(null)}
-                className="apple-btn w-8 h-8 rounded-full bg-neutral-100/90 text-neutral-600 hover:bg-neutral-200/80 flex items-center justify-center cursor-pointer"
+                className="apple-btn w-9 h-9 rounded-full bg-neutral-100 text-neutral-600 hover:bg-neutral-200 flex items-center justify-center cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
-            <div className="p-6 overflow-y-auto space-y-4 text-xs">
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-5 text-xs bg-[#F8FAFC]/60">
               {productError && (
                 <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-3 text-red-800 font-semibold">
                   {productError}
                 </div>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Product Name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={editing.name}
-                    onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                    className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Brand *</label>
-                  <input
-                    type="text"
-                    required
-                    value={editing.brand}
-                    onChange={(e) => setEditing({ ...editing, brand: e.target.value })}
-                    className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm"
-                  />
-                </div>
-              </div>
 
-              <div>
-                <label className="block font-semibold text-neutral-700 mb-1.5">Description</label>
-                <textarea
-                  rows={2}
-                  value={editing.description}
-                  onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-                  className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Category *</label>
-                  <SelectDropdown
-                    value={editing.categoryId}
-                    onChange={(val) => setEditing({ ...editing, categoryId: val })}
-                    ariaLabel="Product category"
-                    className="w-full"
-                    options={categories.map((c) => ({ value: c.id, label: c.name }))}
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">SKU *</label>
-                  <input
-                    type="text"
-                    required
-                    value={editing.sku}
-                    onChange={(e) => setEditing({ ...editing, sku: e.target.value })}
-                    className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm font-mono-num"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Barcode</label>
-                  <input
-                    type="text"
-                    value={editing.barcode || ''}
-                    onChange={(e) => setEditing({ ...editing, barcode: e.target.value })}
-                    className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm font-mono-num"
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Base Unit</label>
-                  <SelectDropdown
-                    value={editing.unit}
-                    onChange={(val) =>
-                      setEditing((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              unit: val,
-                              variants:
-                                prev.variants.length === 1
-                                  ? [{ ...prev.variants[0], label: val }]
-                                  : prev.variants,
-                            }
-                          : prev
-                      )
-                    }
-                    disabled={editing.variants.length > 1}
-                    ariaLabel="Base unit"
-                    className="w-full"
-                    options={UNIT_PRESETS.map((u) => ({ value: u, label: u }))}
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">
-                    MRP (₹) *{editing.variants.length > 1 ? ' (per pack below)' : ''}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.5"
-                    required
-                    disabled={editing.variants.length > 1}
-                    value={editing.mrp}
-                    onChange={(e) => {
-                      const mrpVal = Number(e.target.value);
-                      setEditing((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              mrp: mrpVal,
-                              variants:
-                                prev.variants.length === 1
-                                  ? [{ ...prev.variants[0], mrp: mrpVal }]
-                                  : prev.variants,
-                            }
-                          : prev
-                      );
-                    }}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Purchase (₹)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    step="0.5"
-                    value={editing.purchasePrice}
-                    onChange={(e) => setEditing({ ...editing, purchasePrice: Number(e.target.value) })}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">
-                    Selling (₹) *{editing.variants.length > 1 ? ' (per pack below)' : ''}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={editing.mrp}
-                    step="0.5"
-                    required
-                    disabled={editing.variants.length > 1}
-                    value={editing.sellingPrice}
-                    onChange={(e) => {
-                      const spVal = Number(e.target.value);
-                      setEditing((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              sellingPrice: spVal,
-                              variants:
-                                prev.variants.length === 1
-                                  ? [{ ...prev.variants[0], sellingPrice: spVal }]
-                                  : prev.variants,
-                            }
-                          : prev
-                      );
-                    }}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
-                  />
-                </div>
-              </div>
-
-              {editing.variants.length > 1 && (
-                <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                  This product has {editing.variants.length} pack sizes. Edit Unit, MRP, Selling Price, and Stock directly inside each pack row below so changes are never overwritten.
-                </p>
-              )}
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">
-                    Stock Qty{editing.variants.length > 1 ? ' (edit below)' : ''}
-                  </label>
-                  <input
-                    type="number"
-                    min={0}
-                    disabled={editing.variants.length > 1}
-                    value={editing.stockQty}
-                    onChange={(e) => {
-                      const qtyVal = Math.max(0, Number(e.target.value));
-                      setEditing((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              stockQty: qtyVal,
-                              variants:
-                                prev.variants.length === 1
-                                  ? [{ ...prev.variants[0], stockQty: qtyVal }]
-                                  : prev.variants,
-                            }
-                          : prev
-                      );
-                    }}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Min Threshold</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={editing.minStockThreshold}
-                    onChange={(e) => setEditing({ ...editing, minStockThreshold: Number(e.target.value) })}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">GST %</label>
-                  <input
-                    type="number"
-                    min={0}
-                    max={28}
-                    value={editing.taxPercent}
-                    onChange={(e) => setEditing({ ...editing, taxPercent: Number(e.target.value) })}
-                    className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
-                  />
-                </div>
-              </div>
-
-              <ImageUploadControl
-                label="Product Photo (Cloudflare R2 CDN or Preset)"
-                value={editing.imageUrl}
-                onChange={(val) => setEditing({ ...editing, imageUrl: val })}
-                folder="products"
-                presets={IMAGE_PRESETS}
-                maxDimension={1000}
-                targetMaxBytes={140 * 1024}
-              />
-
-              {/* Blinkit Storefront Discovery & Dietary Fields */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] p-3.5">
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Dietary Mark</label>
-                  <SelectDropdown
-                    value={editing.dietaryType || 'veg'}
-                    onChange={(val) =>
-                      setEditing({
-                        ...editing,
-                        dietaryType: val as Product['dietaryType'],
-                      })
-                    }
-                    ariaLabel="Dietary preference badge"
-                    className="w-full"
-                    options={[
-                      { value: 'veg', label: 'Pure Veg (Green Dot)' },
-                      { value: 'non_veg', label: 'Non-Veg (Brown Dot)' },
-                      { value: 'na', label: 'Not Applicable (Household/Care)' },
-                    ]}
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">Subcategory Filter</label>
-                  <input
-                    type="text"
-                    value={editing.subcategory || ''}
-                    onChange={(e) => setEditing({ ...editing, subcategory: e.target.value })}
-                    placeholder="e.g., Fresh Vegetables, Cold Pressed"
-                    className="apple-input w-full rounded-xl px-3 py-2 bg-white text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">
-                    Highlight Badges (comma separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={(editing.attributeBadges || []).join(', ')}
-                    onChange={(e) =>
-                      setEditing({
-                        ...editing,
-                        attributeBadges: e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean)
-                          .slice(0, 8),
-                      })
-                    }
-                    placeholder="e.g., Kolhapur Special, Stone Ground"
-                    className="apple-input w-full rounded-xl px-3 py-2 bg-white text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold text-neutral-700 mb-1.5">
-                    Marathi / Search Aliases (comma separated)
-                  </label>
-                  <input
-                    type="text"
-                    value={(editing.searchAliases || []).join(', ')}
-                    onChange={(e) =>
-                      setEditing({
-                        ...editing,
-                        searchAliases: e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean)
-                          .slice(0, 20),
-                      })
-                    }
-                    placeholder="e.g., kanda, batata, pohe"
-                    className="apple-input w-full rounded-xl px-3 py-2 bg-white text-xs"
-                  />
-                </div>
-              </div>
-
-              {/* Variants Editor */}
-              <div className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] p-3.5 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="font-semibold text-neutral-800">Pack Variants</span>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditing({
-                        ...editing,
-                        variants: [
-                          ...editing.variants,
-                          {
-                            id: `v-${Date.now()}`,
-                            label: '1kg',
-                            mrp: editing.mrp * 2,
-                            sellingPrice: editing.sellingPrice * 2,
-                            stockQty: 15,
-                          },
-                        ],
-                      })
-                    }
-                    className="text-[#0C831F] font-semibold hover:underline cursor-pointer"
-                  >
-                    + Add Variant
-                  </button>
-                </div>
-                {editing.variants.map((v, idx) => (
-                  <div key={v.id} className="grid grid-cols-[1fr_0.9fr_0.9fr_0.8fr_auto] gap-2 items-center">
+              {/* Section 1: Basic Details */}
+              <fieldset className="rounded-2xl border border-[#EAECEF] bg-white p-4 space-y-4">
+                <legend className="px-1.5 text-[11px] font-extrabold uppercase tracking-wider text-neutral-500">
+                  Basic Details
+                </legend>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  <div>
+                    <label htmlFor="prod-edit-name" className="block font-semibold text-neutral-700 mb-1.5">
+                      Product Name *
+                    </label>
                     <input
+                      id="prod-edit-name"
                       type="text"
-                      value={v.label}
-                      onChange={(e) => {
-                        const next = editing.variants.map((item, i) =>
-                          i === idx ? { ...item, label: e.target.value } : item
-                        );
-                        setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
-                      }}
-                      placeholder="Unit"
-                      className="apple-input rounded-xl px-3 py-2 bg-white"
+                      required
+                      value={editing.name}
+                      onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                      className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm"
                     />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-brand" className="block font-semibold text-neutral-700 mb-1.5">
+                      Brand *
+                    </label>
                     <input
+                      id="prod-edit-brand"
+                      type="text"
+                      required
+                      value={editing.brand}
+                      onChange={(e) => setEditing({ ...editing, brand: e.target.value })}
+                      className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label htmlFor="prod-edit-desc" className="block font-semibold text-neutral-700 mb-1.5">
+                    Description
+                  </label>
+                  <textarea
+                    id="prod-edit-desc"
+                    rows={3}
+                    value={editing.description}
+                    onChange={(e) => setEditing({ ...editing, description: e.target.value })}
+                    className="apple-input auto-grow-textarea w-full rounded-xl px-3.5 py-2.5 text-sm leading-relaxed"
+                  />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                  <div>
+                    <label htmlFor="prod-edit-category" className="block font-semibold text-neutral-700 mb-1.5">
+                      Category *
+                    </label>
+                    <SelectDropdown
+                      id="prod-edit-category"
+                      value={editing.categoryId}
+                      onChange={(val) => setEditing({ ...editing, categoryId: val })}
+                      ariaLabel="Product category"
+                      className="w-full"
+                      options={categories.map((c) => ({ value: c.id, label: c.name }))}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-sku" className="block font-semibold text-neutral-700 mb-1.5">
+                      SKU *
+                    </label>
+                    <input
+                      id="prod-edit-sku"
+                      type="text"
+                      required
+                      value={editing.sku}
+                      onChange={(e) => setEditing({ ...editing, sku: e.target.value })}
+                      className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-barcode" className="block font-semibold text-neutral-700 mb-1.5">
+                      Barcode
+                    </label>
+                    <input
+                      id="prod-edit-barcode"
+                      type="text"
+                      value={editing.barcode || ''}
+                      onChange={(e) => setEditing({ ...editing, barcode: e.target.value })}
+                      className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm font-mono-num"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* Section 2: Pricing & Stock (aligned uniform labels!) */}
+              <fieldset className="rounded-2xl border border-[#EAECEF] bg-white p-4 space-y-3.5">
+                <legend className="px-1.5 text-[11px] font-extrabold uppercase tracking-wider text-neutral-500">
+                  Pricing &amp; Stock
+                </legend>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 items-end">
+                  <div>
+                    <label htmlFor="prod-edit-unit" className="block font-semibold text-neutral-700 mb-1.5">
+                      Base Unit
+                    </label>
+                    {editing.variants.length > 1 ? (
+                      <div
+                        id="prod-edit-unit"
+                        className="rounded-xl border border-[#EAECEF] bg-[#F4F6FB] px-3 py-2.5 text-xs font-bold text-neutral-700 truncate min-h-[42px] flex items-center"
+                        title={editing.unit}
+                      >
+                        {editing.unit || editing.variants[0]?.label || 'Multi-pack'}
+                      </div>
+                    ) : (
+                      <SelectDropdown
+                        id="prod-edit-unit"
+                        value={editing.unit}
+                        onChange={(val) =>
+                          setEditing((prev) =>
+                            prev
+                              ? {
+                                  ...prev,
+                                  unit: val,
+                                  variants:
+                                    prev.variants.length === 1
+                                      ? [{ ...prev.variants[0], label: val }]
+                                      : prev.variants,
+                                }
+                              : prev
+                          )
+                        }
+                        ariaLabel="Base unit"
+                        className="w-full"
+                        options={
+                          editing.unit && !UNIT_PRESETS.includes(editing.unit)
+                            ? [
+                                { value: editing.unit, label: editing.unit },
+                                ...UNIT_PRESETS.map((u) => ({ value: u, label: u })),
+                              ]
+                            : UNIT_PRESETS.map((u) => ({ value: u, label: u }))
+                        }
+                      />
+                    )}
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-mrp" className="block font-semibold text-neutral-700 mb-1.5">
+                      MRP (₹) *
+                    </label>
+                    <input
+                      id="prod-edit-mrp"
                       type="number"
                       min={0}
                       step="0.5"
-                      value={v.mrp}
+                      required
+                      disabled={editing.variants.length > 1}
+                      value={editing.mrp}
                       onChange={(e) => {
-                        const next = editing.variants.map((item, i) =>
-                          i === idx ? { ...item, mrp: Number(e.target.value) } : item
+                        const mrpVal = Number(e.target.value);
+                        setEditing((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                mrp: mrpVal,
+                                variants:
+                                  prev.variants.length === 1
+                                    ? [{ ...prev.variants[0], mrp: mrpVal }]
+                                    : prev.variants,
+                              }
+                            : prev
                         );
-                        setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
                       }}
-                      placeholder="MRP"
-                      className="apple-input rounded-xl px-3 py-2 bg-white font-mono-num"
+                      className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
                     />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-purchase" className="block font-semibold text-neutral-700 mb-1.5">
+                      Purchase (₹)
+                    </label>
                     <input
+                      id="prod-edit-purchase"
                       type="number"
                       min={0}
                       step="0.5"
-                      value={v.sellingPrice}
-                      onChange={(e) => {
-                        const next = editing.variants.map((item, i) =>
-                          i === idx ? { ...item, sellingPrice: Number(e.target.value) } : item
-                        );
-                        setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
-                      }}
-                      placeholder="Price"
-                      className="apple-input rounded-xl px-3 py-2 bg-white font-mono-num"
+                      value={editing.purchasePrice}
+                      onChange={(e) => setEditing({ ...editing, purchasePrice: Number(e.target.value) })}
+                      className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
                     />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-selling" className="block font-semibold text-neutral-700 mb-1.5">
+                      Selling (₹) *
+                    </label>
                     <input
+                      id="prod-edit-selling"
                       type="number"
                       min={0}
-                      value={v.stockQty}
+                      max={editing.mrp}
+                      step="0.5"
+                      required
+                      disabled={editing.variants.length > 1}
+                      value={editing.sellingPrice}
                       onChange={(e) => {
-                        const next = editing.variants.map((item, i) =>
-                          i === idx ? { ...item, stockQty: Math.max(0, Number(e.target.value)) } : item
+                        const spVal = Number(e.target.value);
+                        setEditing((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                sellingPrice: spVal,
+                                variants:
+                                  prev.variants.length === 1
+                                    ? [{ ...prev.variants[0], sellingPrice: spVal }]
+                                    : prev.variants,
+                              }
+                            : prev
                         );
-                        setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
                       }}
-                      placeholder="Stock"
-                      className="apple-input rounded-xl px-3 py-2 bg-white font-mono-num"
+                      className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
                     />
+                  </div>
+                </div>
+
+                {editing.variants.length > 1 && (
+                  <p className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    This product has {editing.variants.length} pack sizes. Edit Unit, MRP, Selling Price, and Stock directly in <strong>Pack Variants</strong> below.
+                  </p>
+                )}
+
+                <div className="grid grid-cols-3 gap-3 items-end">
+                  <div>
+                    <label htmlFor="prod-edit-stock" className="block font-semibold text-neutral-700 mb-1.5">
+                      Stock Qty
+                    </label>
+                    <input
+                      id="prod-edit-stock"
+                      type="number"
+                      min={0}
+                      disabled={editing.variants.length > 1}
+                      value={editing.stockQty}
+                      onChange={(e) => {
+                        const qtyVal = Math.max(0, Number(e.target.value));
+                        setEditing((prev) =>
+                          prev
+                            ? {
+                                ...prev,
+                                stockQty: qtyVal,
+                                variants:
+                                  prev.variants.length === 1
+                                    ? [{ ...prev.variants[0], stockQty: qtyVal }]
+                                    : prev.variants,
+                              }
+                            : prev
+                        );
+                      }}
+                      className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num disabled:opacity-60 disabled:cursor-not-allowed"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-threshold" className="block font-semibold text-neutral-700 mb-1.5">
+                      Min Alert
+                    </label>
+                    <input
+                      id="prod-edit-threshold"
+                      type="number"
+                      min={0}
+                      value={editing.minStockThreshold}
+                      onChange={(e) => setEditing({ ...editing, minStockThreshold: Number(e.target.value) })}
+                      className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-gst" className="block font-semibold text-neutral-700 mb-1.5">
+                      GST %
+                    </label>
+                    <input
+                      id="prod-edit-gst"
+                      type="number"
+                      min={0}
+                      max={28}
+                      value={editing.taxPercent}
+                      onChange={(e) => setEditing({ ...editing, taxPercent: Number(e.target.value) })}
+                      className="apple-input w-full rounded-xl px-3 py-2.5 text-sm font-mono-num"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* Section 3: Photo & Discovery */}
+              <fieldset className="rounded-2xl border border-[#EAECEF] bg-white p-4 space-y-4">
+                <legend className="px-1.5 text-[11px] font-extrabold uppercase tracking-wider text-neutral-500">
+                  Photo &amp; Discovery
+                </legend>
+                <ImageUploadControl
+                  label="Product Photo (Cloudflare R2 CDN or Preset)"
+                  value={editing.imageUrl}
+                  onChange={(val) => setEditing({ ...editing, imageUrl: val })}
+                  folder="products"
+                  presets={IMAGE_PRESETS}
+                  maxDimension={1000}
+                  targetMaxBytes={140 * 1024}
+                />
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] p-3.5">
+                  <div>
+                    <label htmlFor="prod-edit-dietary" className="block font-semibold text-neutral-700 mb-1.5">
+                      Dietary Mark
+                    </label>
+                    <SelectDropdown
+                      id="prod-edit-dietary"
+                      value={editing.dietaryType || 'veg'}
+                      onChange={(val) =>
+                        setEditing({
+                          ...editing,
+                          dietaryType: val as Product['dietaryType'],
+                        })
+                      }
+                      ariaLabel="Dietary preference badge"
+                      className="w-full"
+                      options={[
+                        { value: 'veg', label: 'Pure Veg (Green Dot)' },
+                        { value: 'non_veg', label: 'Non-Veg (Brown Dot)' },
+                        { value: 'na', label: 'Not Applicable (Household/Care)' },
+                      ]}
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-subcat" className="block font-semibold text-neutral-700 mb-1.5">
+                      Subcategory Filter
+                    </label>
+                    <input
+                      id="prod-edit-subcat"
+                      type="text"
+                      value={editing.subcategory || ''}
+                      onChange={(e) => setEditing({ ...editing, subcategory: e.target.value })}
+                      placeholder="e.g., Fresh Vegetables, Cold Pressed"
+                      className="apple-input w-full rounded-xl px-3 py-2.5 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-badges" className="block font-semibold text-neutral-700 mb-1.5">
+                      Highlight Badges (comma separated)
+                    </label>
+                    <input
+                      id="prod-edit-badges"
+                      type="text"
+                      value={(editing.attributeBadges || []).join(', ')}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          attributeBadges: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean)
+                            .slice(0, 8),
+                        })
+                      }
+                      placeholder="e.g., Kolhapur Special, Stone Ground"
+                      className="apple-input w-full rounded-xl px-3 py-2.5 bg-white text-xs"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="prod-edit-aliases" className="block font-semibold text-neutral-700 mb-1.5">
+                      Marathi / Search Aliases
+                    </label>
+                    <input
+                      id="prod-edit-aliases"
+                      type="text"
+                      value={(editing.searchAliases || []).join(', ')}
+                      onChange={(e) =>
+                        setEditing({
+                          ...editing,
+                          searchAliases: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean)
+                            .slice(0, 20),
+                        })
+                      }
+                      placeholder="e.g., kanda, batata, pohe"
+                      className="apple-input w-full rounded-xl px-3 py-2.5 bg-white text-xs"
+                    />
+                  </div>
+                </div>
+              </fieldset>
+
+              {/* Section 4: Pack Variants & Storefront Visibility */}
+              <fieldset className="rounded-2xl border border-[#EAECEF] bg-white p-4 space-y-3">
+                <legend className="px-1.5 text-[11px] font-extrabold uppercase tracking-wider text-neutral-500">
+                  Pack Variants &amp; Visibility
+                </legend>
+                <div className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] p-3 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-neutral-800">Pack Sizes</span>
                     <button
                       type="button"
-                      disabled={editing.variants.length <= 1}
-                      aria-label={`Remove variant ${v.label}`}
-                      onClick={() => {
-                        const next = editing.variants.filter((_, i) => i !== idx);
-                        setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
-                      }}
-                      className="p-2 rounded-lg text-neutral-400 hover:text-red-600 hover:bg-red-50 disabled:opacity-30 cursor-pointer"
+                      onClick={() =>
+                        setEditing({
+                          ...editing,
+                          variants: [
+                            ...editing.variants,
+                            {
+                              id: `v-${Date.now()}`,
+                              label: '1kg',
+                              mrp: editing.mrp * 2,
+                              sellingPrice: editing.sellingPrice * 2,
+                              stockQty: 15,
+                            },
+                          ],
+                        })
+                      }
+                      className="text-[#0C831F] font-extrabold hover:underline cursor-pointer"
                     >
-                      <Trash2 className="w-3.5 h-3.5" />
+                      + Add Pack
                     </button>
                   </div>
-                ))}
-              </div>
+                  {editing.variants.map((v, idx) => (
+                    <div
+                      key={v.id}
+                      className="rounded-xl bg-white border border-[#EAECEF] p-2.5 grid grid-cols-2 sm:grid-cols-[1.2fr_0.85fr_0.85fr_0.75fr_auto] gap-2 items-end"
+                    >
+                      <div className="col-span-2 sm:col-span-1">
+                        <label
+                          htmlFor={`var-label-${v.id}`}
+                          className="block text-[10px] font-semibold text-neutral-500 mb-1"
+                        >
+                          Pack Size
+                        </label>
+                        <input
+                          id={`var-label-${v.id}`}
+                          type="text"
+                          value={v.label}
+                          onChange={(e) => {
+                            const next = editing.variants.map((item, i) =>
+                              i === idx ? { ...item, label: e.target.value } : item
+                            );
+                            setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
+                          }}
+                          placeholder="e.g., 500g"
+                          className="apple-input w-full rounded-xl px-3 py-2 bg-white text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`var-mrp-${v.id}`}
+                          className="block text-[10px] font-semibold text-neutral-500 mb-1"
+                        >
+                          MRP (₹)
+                        </label>
+                        <input
+                          id={`var-mrp-${v.id}`}
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={v.mrp}
+                          onChange={(e) => {
+                            const next = editing.variants.map((item, i) =>
+                              i === idx ? { ...item, mrp: Number(e.target.value) } : item
+                            );
+                            setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
+                          }}
+                          className="apple-input w-full rounded-xl px-3 py-2 bg-white font-mono-num text-xs"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={`var-price-${v.id}`}
+                          className="block text-[10px] font-semibold text-neutral-500 mb-1"
+                        >
+                          Selling (₹)
+                        </label>
+                        <input
+                          id={`var-price-${v.id}`}
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          value={v.sellingPrice}
+                          onChange={(e) => {
+                            const next = editing.variants.map((item, i) =>
+                              i === idx ? { ...item, sellingPrice: Number(e.target.value) } : item
+                            );
+                            setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
+                          }}
+                          className="apple-input w-full rounded-xl px-3 py-2 bg-white font-mono-num text-xs"
+                        />
+                      </div>
+                      <div className="flex items-end gap-1.5 col-span-2 sm:col-span-2">
+                        <div className="flex-1 min-w-0">
+                          <label
+                            htmlFor={`var-stock-${v.id}`}
+                            className="block text-[10px] font-semibold text-neutral-500 mb-1"
+                          >
+                            Stock
+                          </label>
+                          <input
+                            id={`var-stock-${v.id}`}
+                            type="number"
+                            min={0}
+                            value={v.stockQty}
+                            onChange={(e) => {
+                              const next = editing.variants.map((item, i) =>
+                                i === idx ? { ...item, stockQty: Math.max(0, Number(e.target.value)) } : item
+                              );
+                              setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
+                            }}
+                            className="apple-input w-full rounded-xl px-3 py-2 bg-white font-mono-num text-xs"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          disabled={editing.variants.length <= 1}
+                          aria-label={`Remove pack variant ${v.label}`}
+                          onClick={() => {
+                            const next = editing.variants.filter((_, i) => i !== idx);
+                            setEditing(normalizeProductPricingAndStock({ ...editing, variants: next }));
+                          }}
+                          className="p-2.5 rounded-xl text-neutral-500 hover:text-red-600 hover:bg-red-50 disabled:opacity-30 cursor-pointer shrink-0 min-h-[36px] min-w-[36px] flex items-center justify-center"
+                        >
+                          <Trash2 className="w-4 h-4" aria-hidden="true" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
 
-              <div className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] divide-y divide-black/[0.05] px-4">
-                {(
-                  [
-                    ['active', 'Enabled in storefront', 'Show this product to neighbourhood shoppers', 'green'],
-                    ['isPopular', 'Popular', 'Feature in the Popular Near You aisle', 'orange'],
-                    ['isBestSeller', 'Best Seller', 'Include in Best-Selling Groceries', 'orange'],
-                    ['isFeaturedOffer', 'Special Offer', 'Highlight in Value Savings & Deals', 'orange'],
-                  ] as const
-                ).map(([field, label, desc, accent]) => (
-                  <div key={field} className="py-3">
-                    <AppleSwitch
-                      checked={Boolean(editing[field])}
-                      onChange={(checked) => setEditing({ ...editing, [field]: checked })}
-                      label={label}
-                      description={desc}
-                      accent={accent}
-                      size="sm"
-                      labelPosition="left"
-                    />
-                  </div>
-                ))}
-              </div>
+                <div className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] divide-y divide-black/[0.05] px-4">
+                  {(
+                    [
+                      ['active', 'Enabled in storefront', 'Show this product to neighbourhood shoppers', 'green'],
+                      ['isPopular', 'Popular', 'Feature in the Popular Near You aisle', 'orange'],
+                      ['isBestSeller', 'Best Seller', 'Include in Best-Selling Groceries', 'orange'],
+                      ['isFeaturedOffer', 'Special Offer', 'Highlight in Value Savings & Deals', 'orange'],
+                    ] as const
+                  ).map(([field, label, desc, accent]) => (
+                    <div key={field} className="py-3">
+                      <AppleSwitch
+                        checked={Boolean(editing[field])}
+                        onChange={(checked) => setEditing({ ...editing, [field]: checked })}
+                        label={label}
+                        description={desc}
+                        accent={accent}
+                        size="sm"
+                        labelPosition="left"
+                      />
+                    </div>
+                  ))}
+                </div>
+              </fieldset>
             </div>
 
-            <div className="apple-glass px-6 py-4 border-t border-neutral-200/80 flex justify-end gap-2">
+            <div className="bg-white px-5 sm:px-6 py-3.5 border-t border-[#EAECEF] safe-sheet-bottom flex justify-end gap-2.5 shrink-0">
               <button
                 type="button"
                 disabled={savingProduct}
                 onClick={() => setEditing(null)}
-                className="apple-btn-secondary rounded-full px-5 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                className="apple-btn-secondary rounded-full px-5 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-50 min-h-[42px]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={savingProduct}
-                className="apple-btn-primary inline-flex items-center gap-1.5 rounded-full px-6 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                className="apple-btn-primary inline-flex items-center gap-1.5 rounded-full px-6 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60 min-h-[42px]"
               >
-                {savingProduct && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                {savingProduct && <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />}
                 {savingProduct ? 'Saving...' : 'Save Product'}
               </button>
             </div>
           </form>
-        </div>
-      )}
+        )}
+      </dialog>
 
       {/* Bulk CSV Upload Modal */}
       {showBulkModal && (

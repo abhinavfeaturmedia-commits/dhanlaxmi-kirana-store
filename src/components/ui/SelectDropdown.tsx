@@ -363,7 +363,7 @@ export function SelectDropdown<T extends string = string>({
               )}
             </div>
           </div>,
-          document.body
+          triggerRef.current?.closest('dialog') || document.body
         )}
     </>
   );

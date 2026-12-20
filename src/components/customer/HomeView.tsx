@@ -150,28 +150,53 @@ export const HomeView: React.FC<HomeViewProps> = ({
     [activeCategories, visibleProducts]
   );
 
-  const popularProducts = useMemo(
-    () => storyFilteredProducts.filter((p) => p.isPopular || storyTab !== 'all').slice(0, 6),
-    [storyFilteredProducts, storyTab]
-  );
+  const { popularProducts, kolhapurPicks, dealProducts } = useMemo(() => {
+    const usedIds = new Set<string>();
+    const pickUnique = (preferred: Product[], fallback: Product[], count: number): Product[] => {
+      const result: Product[] = [];
+      for (const item of preferred) {
+        if (result.length >= count) break;
+        if (!usedIds.has(item.id)) {
+          usedIds.add(item.id);
+          result.push(item);
+        }
+      }
+      for (const item of fallback) {
+        if (result.length >= count) break;
+        if (!usedIds.has(item.id)) {
+          usedIds.add(item.id);
+          result.push(item);
+        }
+      }
+      return result;
+    };
 
-  const kolhapurPicks = useMemo(
-    () =>
-      visibleProducts
-        .filter(
-          (p) =>
-            p.tags.includes('kolhapur') ||
-            p.isBestSeller ||
-            p.categoryId === 'cat-spices'
-        )
-        .slice(0, 6),
-    [visibleProducts]
-  );
+    const popPreferred = storyFilteredProducts.filter((p) => p.isPopular || storyTab !== 'all');
+    const pop = pickUnique(popPreferred, storyFilteredProducts, 6);
 
-  const dealProducts = useMemo(
-    () => visibleProducts.filter((p) => p.isFeaturedOffer).slice(0, 6),
-    [visibleProducts]
-  );
+    const kolPreferred = visibleProducts.filter(
+      (p) => p.tags.includes('kolhapur') || p.categoryId === 'cat-spices' || p.isBestSeller
+    );
+    const kol = pickUnique(kolPreferred, visibleProducts, 6);
+
+    const dealPreferred = visibleProducts
+      .filter((p) => p.isFeaturedOffer || p.mrp > p.sellingPrice)
+      .sort((a, b) => {
+        const dA = a.mrp > 0 ? (a.mrp - a.sellingPrice) / a.mrp : 0;
+        const dB = b.mrp > 0 ? (b.mrp - b.sellingPrice) / b.mrp : 0;
+        return dB - dA;
+      });
+    const deals = pickUnique(dealPreferred, visibleProducts, 6);
+
+    return { popularProducts: pop, kolhapurPicks: kol, dealProducts: deals };
+  }, [storyFilteredProducts, visibleProducts, storyTab]);
+
+  const computeRecipeTotal = (productIds: string[]) =>
+    productIds.reduce((sum, pid) => {
+      const prod = products.find((p) => p.id === pid);
+      if (!prod) return sum;
+      return sum + (prod.variants?.[0]?.sellingPrice ?? prod.sellingPrice);
+    }, 0);
 
   const groupedCategories = useMemo(() => {
     const groups = new Map<string, Category[]>();
@@ -343,17 +368,17 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   type="button"
                   aria-label="Previous slide"
                   onClick={() => handleMoveBanner(safeBannerIdx - 1)}
-                  className="w-7 h-7 rounded-full border border-[#EAECEF] bg-white text-neutral-800 flex items-center justify-center hover:border-[#0C831F] cursor-pointer"
+                  className="icon-hit-area w-8 h-8 rounded-full border border-[#EAECEF] bg-white text-neutral-800 flex items-center justify-center hover:border-[#0C831F] cursor-pointer"
                 >
-                  <ChevronLeft className="w-3.5 h-3.5" />
+                  <ChevronLeft className="w-4 h-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   aria-label="Next slide"
                   onClick={() => handleMoveBanner(safeBannerIdx + 1)}
-                  className="w-7 h-7 rounded-full border border-[#EAECEF] bg-white text-neutral-800 flex items-center justify-center hover:border-[#0C831F] cursor-pointer"
+                  className="icon-hit-area w-8 h-8 rounded-full border border-[#EAECEF] bg-white text-neutral-800 flex items-center justify-center hover:border-[#0C831F] cursor-pointer"
                 >
-                  <ChevronRight className="w-3.5 h-3.5" />
+                  <ChevronRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -425,9 +450,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
                     <span className="text-neutral-500 font-semibold">Aisle</span>
                   </div>
                 )}
-                {totalCount > 2 && (
+                {totalCount > 4 && (
                   <span className="absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-white/95 border border-[#EAECEF] px-2 py-0.5 text-[9px] font-extrabold text-neutral-800 whitespace-nowrap shadow-xs">
-                    +{Math.max(1, totalCount)} items
+                    +{totalCount - 4} more
+                  </span>
+                )}
+                {totalCount > 0 && totalCount <= 4 && (
+                  <span className="absolute bottom-1 left-1/2 -translate-x-1/2 rounded-full bg-white/95 border border-[#EAECEF] px-2 py-0.5 text-[9px] font-extrabold text-neutral-800 whitespace-nowrap shadow-xs">
+                    {totalCount} {totalCount === 1 ? 'item' : 'items'}
                   </span>
                 )}
               </div>
@@ -452,7 +482,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
           </span>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
           {popularProducts.map((product) => (
             <ProductCard
               key={product.id}
@@ -495,29 +525,55 @@ export const HomeView: React.FC<HomeViewProps> = ({
         {groupedCategories.map(([groupTitle, catList]) => (
           <div key={groupTitle} className="space-y-2.5">
             <h2 className="text-base sm:text-lg font-extrabold text-neutral-950">{groupTitle}</h2>
-            <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 gap-2 sm:gap-3">
-              {catList.map((cat) => (
-                <button
-                  key={cat.id}
-                  type="button"
-                  onClick={() => onSelectCategory(cat.id)}
-                  className="group flex flex-col items-center text-center cursor-pointer"
-                >
-                  <div className="w-full aspect-square rounded-2xl bg-[#EAF3F8] border border-white p-2 overflow-hidden shadow-2xs group-hover:border-[#0C831F]/40 transition-colors">
-                    <ProductVisual
-                      src={cat.imageUrl}
-                      alt={cat.name}
-                      categoryId={cat.id}
-                      compact
-                      className="w-full h-full rounded-xl"
-                    />
-                  </div>
-                  <span className="mt-1.5 text-[11px] font-bold text-neutral-800 leading-tight line-clamp-2 group-hover:text-[#0C831F]">
-                    {cat.name}
-                  </span>
-                </button>
-              ))}
-            </div>
+            {catList.length <= 2 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                {catList.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => onSelectCategory(cat.id)}
+                    className="group blinkit-surface rounded-2xl p-2.5 flex items-center gap-3 text-left hover:border-[#0C831F]/40 transition-colors cursor-pointer"
+                  >
+                    <div className="w-14 h-14 sm:w-16 sm:h-16 shrink-0 rounded-xl bg-[#EAF3F8] border border-white p-1.5 overflow-hidden">
+                      <ProductVisual
+                        src={cat.imageUrl}
+                        alt=""
+                        categoryId={cat.id}
+                        compact
+                        className="w-full h-full rounded-lg"
+                      />
+                    </div>
+                    <span className="text-xs font-extrabold text-neutral-900 leading-snug line-clamp-2 group-hover:text-[#0C831F]">
+                      {cat.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-8 gap-2 sm:gap-3">
+                {catList.map((cat) => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => onSelectCategory(cat.id)}
+                    className="group flex flex-col items-center text-center cursor-pointer"
+                  >
+                    <div className="w-full aspect-square rounded-2xl bg-[#EAF3F8] border border-white p-2 overflow-hidden shadow-2xs group-hover:border-[#0C831F]/40 transition-colors">
+                      <ProductVisual
+                        src={cat.imageUrl}
+                        alt=""
+                        categoryId={cat.id}
+                        compact
+                        className="w-full h-full rounded-xl"
+                      />
+                    </div>
+                    <span className="mt-1.5 text-[11px] font-bold text-neutral-800 leading-tight line-clamp-2 group-hover:text-[#0C831F]">
+                      {cat.name}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ))}
       </section>
@@ -536,7 +592,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             Explore
           </button>
         </div>
-        <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
           {kolhapurPicks.map((product) => (
             <ProductCard
               key={product.id}
@@ -601,11 +657,11 @@ export const HomeView: React.FC<HomeViewProps> = ({
                   <button
                     type="button"
                     onClick={() => addRecipeToCart(recipe.id)}
-                    className="mt-auto pt-2 w-full"
+                    className="mt-auto pt-2 w-full cursor-pointer"
                   >
-                    <span className="blinkit-add-btn w-full h-8 rounded-lg text-[11px] font-extrabold inline-flex items-center justify-center gap-1">
-                      <Plus className="w-3.5 h-3.5" />
-                      Add {recipe.productIds.length} items
+                    <span className="blinkit-add-btn w-full min-h-[36px] rounded-lg px-2 text-[11px] font-extrabold inline-flex items-center justify-center gap-1 tabular-nums">
+                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                      Add {recipe.productIds.length} items · {formatINR(computeRecipeTotal(recipe.productIds))}
                     </span>
                   </button>
                 </div>
@@ -624,7 +680,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
             </h2>
             <span className="text-[11px] font-bold text-[#2563EB]">Save more on MRP</span>
           </div>
-          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
             {dealProducts.map((product) => (
               <ProductCard
                 key={product.id}

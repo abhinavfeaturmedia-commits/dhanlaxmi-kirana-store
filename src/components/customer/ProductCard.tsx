@@ -112,7 +112,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
 
   return (
     <>
-      <article className="blinkit-card flex flex-col min-w-0 overflow-hidden">
+      <article className="group blinkit-card flex flex-col min-w-0 overflow-hidden">
         {/* Product Image Stage (single crisp photo with Veg dot, Bookmark, and bottom-right ADD/Stepper) */}
         <div className="relative p-1.5 pb-1">
           <div className="relative aspect-square w-full rounded-xl bg-[#F6F7FB] overflow-hidden p-2">
@@ -145,19 +145,19 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               )
             )}
 
-            {/* Top-right: Independent Wishlist Bookmark Toggle */}
+            {/* Top-right: Independent Wishlist Bookmark Toggle (expanded touch hit area) */}
             <button
               type="button"
               onClick={() => toggleWishlist(product.id)}
               aria-label={isWishlisted ? `Remove ${product.name} from wishlist` : `Save ${product.name} to wishlist`}
               aria-pressed={isWishlisted}
-              className={`z-10 absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center shadow-xs transition-colors cursor-pointer ${
+              className={`icon-hit-area z-10 absolute top-1.5 right-1.5 w-7 h-7 rounded-full flex items-center justify-center shadow-xs transition-colors cursor-pointer ${
                 isWishlisted
                   ? 'bg-[#0C831F] text-white'
-                  : 'bg-white/90 text-neutral-600 hover:text-[#0C831F]'
+                  : 'bg-white/95 text-neutral-600 hover:text-[#0C831F]'
               }`}
             >
-              <Bookmark className="w-3.5 h-3.5" fill={isWishlisted ? 'currentColor' : 'none'} />
+              <Bookmark className="w-3.5 h-3.5" fill={isWishlisted ? 'currentColor' : 'none'} aria-hidden="true" />
             </button>
 
             {isOutOfStock && (
@@ -171,13 +171,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               <button
                 type="button"
                 onClick={() => toggleNotifyOutOfStock(product.id)}
-                className={`h-[28px] sm:h-[30px] rounded-lg px-2.5 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
+                className={`h-[34px] rounded-lg px-2.5 text-[11px] font-extrabold inline-flex items-center gap-1 cursor-pointer ${
                   isNotified
                     ? 'bg-[#F0F9F1] text-[#0C831F] border-[1.5px] border-[#0C831F]'
                     : 'blinkit-add-btn'
                 }`}
               >
-                {isNotified ? <BellRing className="w-3 h-3" /> : <Bell className="w-3 h-3" />}
+                {isNotified ? <BellRing className="w-3 h-3" aria-hidden="true" /> : <Bell className="w-3 h-3" aria-hidden="true" />}
                 {isNotified ? 'Notified' : 'Notify'}
               </button>
             ) : qtyInCart === 0 ? (
@@ -185,13 +185,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                 type="button"
                 onClick={() => addToCart(product.id, activeVariant.id, 1)}
                 aria-label={`Add ${product.name} ${activeVariant.label} to cart`}
-                className="blinkit-add-btn min-w-[56px] sm:min-w-[64px] h-[28px] sm:h-[32px] rounded-lg px-2.5 text-[11px] sm:text-xs font-extrabold tracking-wide cursor-pointer shadow-xs"
+                className="blinkit-add-btn min-w-[64px] h-[34px] rounded-lg px-3 text-xs font-extrabold tracking-wide cursor-pointer shadow-xs"
               >
                 ADD
               </button>
             ) : (
               <div
-                className="blinkit-stepper animate-pop inline-flex items-center justify-between rounded-lg h-[28px] sm:h-[32px] min-w-[68px] sm:min-w-[74px] overflow-hidden shadow-xs"
+                className="blinkit-stepper animate-pop inline-flex items-center justify-between rounded-lg h-[34px] min-w-[78px] overflow-hidden shadow-xs"
                 role="group"
                 aria-label={`Quantity controls for ${product.name}`}
               >
@@ -199,13 +199,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                   type="button"
                   aria-label={`Decrease quantity of ${product.name}`}
                   onClick={() => updateCartQty(product.id, activeVariant.id, qtyInCart - 1)}
-                  className="w-6 sm:w-7 h-full flex items-center justify-center hover:bg-[#0A6B19] cursor-pointer"
+                  className="w-7 h-full flex items-center justify-center hover:bg-[#0A6B19] cursor-pointer"
                 >
-                  <Minus className="w-3 h-3 stroke-[2.8]" />
+                  <Minus className="w-3.5 h-3.5 stroke-[2.6]" aria-hidden="true" />
                 </button>
                 <span
                   key={qtyInCart}
-                  className="animate-pop px-1 text-center text-[11px] sm:text-xs font-extrabold tabular-nums"
+                  className="animate-pop px-1 text-center text-xs font-extrabold tabular-nums"
                 >
                   {qtyInCart}
                 </span>
@@ -214,44 +214,33 @@ export const ProductCard: React.FC<ProductCardProps> = ({
                   aria-label={`Increase quantity of ${product.name}`}
                   disabled={qtyInCart >= availableStock}
                   onClick={() => updateCartQty(product.id, activeVariant.id, qtyInCart + 1)}
-                  className="w-6 sm:w-7 h-full flex items-center justify-center hover:bg-[#0A6B19] disabled:opacity-40 cursor-pointer"
+                  className="w-7 h-full flex items-center justify-center hover:bg-[#0A6B19] disabled:opacity-40 cursor-pointer"
                 >
-                  <Plus className="w-3 h-3 stroke-[2.8]" />
+                  <Plus className="w-3.5 h-3.5 stroke-[2.6]" aria-hidden="true" />
                 </button>
               </div>
             )}
           </div>
         </div>
 
-        {/* Card Body: Strict Blinkit Visual Scan Order (Non-overlapping Pack Row + Aligned Body) */}
-        <div className="flex flex-col flex-1 min-w-0 px-2 pb-2.5 pt-0.5">
-          {/* Row 0: Dedicated Weight / Pack Selector (Zero Collision With ADD / Stepper) */}
-          <div className="flex items-center justify-between gap-1 min-h-[22px] mb-0.5">
+        {/* Card Body: Clean 6-Essential Scan Order (Uniform Heights Across Cards) */}
+        <div className="flex flex-col flex-1 min-w-0 px-2.5 pb-2.5 pt-0.5">
+          {/* Row 1: Pack Size Selector */}
+          <div className="flex items-center justify-between gap-1 min-h-[24px] mb-1">
             {variants.length > 1 ? (
               <button
                 type="button"
                 onClick={() => setPackSheetOpen(true)}
                 aria-label={`Choose pack size for ${product.name}, current ${activeVariant.label}`}
-                className="relative z-10 inline-flex items-center gap-0.5 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] px-1.5 py-0.5 text-[10px] font-bold text-neutral-800 hover:border-[#0C831F] cursor-pointer max-w-full"
+                className="relative z-10 inline-flex items-center gap-0.5 rounded-md bg-[#F8FAFC] border border-[#E2E8F0] px-2 py-0.5 text-[10.5px] font-bold text-neutral-800 hover:border-[#0C831F] cursor-pointer max-w-full min-h-[24px]"
               >
                 <span className="truncate">{activeVariant.label}</span>
-                <ChevronDown className="w-3 h-3 text-[#0C831F] shrink-0" />
+                <ChevronDown className="w-3 h-3 text-[#0C831F] shrink-0" aria-hidden="true" />
               </button>
             ) : (
-              <span className="inline-flex items-center rounded-md bg-[#F8FAFC] border border-[#ECEFF4] px-1.5 py-0.5 text-[10px] font-semibold text-neutral-600 truncate max-w-full">
+              <span className="inline-flex items-center rounded-md bg-[#F8FAFC] border border-[#ECEFF4] px-2 py-0.5 text-[10.5px] font-semibold text-neutral-600 truncate max-w-full min-h-[24px]">
                 {activeVariant.label}
               </span>
-            )}
-          </div>
-
-          {/* Row 1: Delivery Speed + Scarcity */}
-          <div className="flex items-center gap-1 text-[10px] font-semibold text-neutral-500 min-h-[14px]">
-            <Clock className="w-2.5 h-2.5 text-[#0C831F] shrink-0" />
-            <span className="whitespace-nowrap">
-              {etaMins > 0 && etaMins <= 90 ? `${etaMins} mins` : 'Same-Day'}
-            </span>
-            {!isOutOfStock && availableStock <= product.minStockThreshold && (
-              <span className="text-[#D97706] font-bold truncate">· {availableStock} left</span>
             )}
           </div>
 
@@ -259,70 +248,68 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           <button
             type="button"
             onClick={() => onInspect?.(product)}
-            className="blinkit-card-trigger mt-0.5 text-left text-[12px] sm:text-[13px] font-bold text-neutral-900 leading-[1.28] line-clamp-2 min-h-[2.05rem] hover:text-[#0C831F] transition-colors cursor-pointer focus-visible:outline-none"
+            className="blinkit-card-trigger text-left text-[12.5px] sm:text-[13px] font-bold text-neutral-900 leading-[1.3] line-clamp-2 min-h-[2.15rem] hover:text-[#0C831F] transition-colors cursor-pointer focus-visible:outline-none"
           >
             {product.name}
           </button>
 
-          {/* Row 3: Nutrition / Quality Attribute Pills (Uniform 1-row max height) */}
+          {/* Row 3: Compact 1-line Meta (Rating + Same-Day / Low Stock) */}
           {!compact && (
-            <div className="mt-1 min-h-[18px] flex items-center gap-1 overflow-hidden">
-              {(product.attributeBadges || []).slice(0, 1).map((badge) => (
-                <span
-                  key={badge}
-                  className="inline-block truncate rounded bg-[#FEF7E0] px-1.5 py-0.5 text-[9.5px] font-bold text-[#785200] leading-none"
-                >
-                  {badge}
-                </span>
-              ))}
-              {product.attributeBadges && product.attributeBadges.length > 1 && (
-                <span className="hidden sm:inline-block truncate rounded bg-[#FEF7E0] px-1.5 py-0.5 text-[9.5px] font-bold text-[#785200] leading-none">
-                  {product.attributeBadges[1]}
+            <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-neutral-500 min-h-[16px] overflow-hidden">
+              <span className="inline-flex items-center gap-0.5 text-amber-600 font-bold shrink-0">
+                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" aria-hidden="true" />
+                {(product.rating ?? 4.8).toFixed(1)}
+              </span>
+              {!isOutOfStock && availableStock <= product.minStockThreshold ? (
+                <span className="text-[#D97706] font-bold truncate">· {availableStock} left</span>
+              ) : (
+                <span className="inline-flex items-center gap-0.5 truncate">
+                  <Clock className="w-2.5 h-2.5 text-[#0C831F] shrink-0" aria-hidden="true" />
+                  {etaMins > 0 && etaMins <= 90 ? `${etaMins}m` : 'Same-Day'}
                 </span>
               )}
             </div>
           )}
 
-          {/* Row 4: Ratings */}
-          {!compact && (
-            <div className="mt-1 flex items-center gap-1 text-[10px] text-neutral-500 min-h-[14px]">
-              <span className="inline-flex items-center gap-0.5 text-amber-500 font-bold">
-                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" />
-                {(product.rating ?? 4.8).toFixed(1)}
+          {/* Desktop-only highlight badge */}
+          {!compact && product.attributeBadges && product.attributeBadges.length > 0 && (
+            <div className="hidden sm:flex mt-1 min-h-[18px] items-center gap-1 overflow-hidden">
+              <span className="inline-block truncate rounded bg-[#FEF7E0] px-1.5 py-0.5 text-[9.5px] font-bold text-[#785200] leading-none">
+                {product.attributeBadges[0]}
               </span>
-              <span className="tabular-nums">({formatReviewCount(product.reviewCount)})</span>
             </div>
           )}
 
-          {/* Row 5: Price + MRP + Blue Savings Tag */}
+          {/* Row 4: Price + MRP + Uniform Discount Line (Aligned Card Bottoms) */}
           <div className="mt-auto pt-1.5">
-            {discountPct > 0 && (
-              <p className="text-[10px] font-extrabold text-[#2563EB] leading-none mb-0.5 tabular-nums">
-                {discountPct}% OFF on MRP
-              </p>
-            )}
+            <div className="flex items-center gap-1.5 min-h-[16px] mb-0.5 overflow-hidden">
+              {discountPct > 0 && (
+                <span className="text-[10px] font-extrabold text-[#2563EB] leading-none tabular-nums whitespace-nowrap">
+                  {discountPct}% OFF
+                </span>
+              )}
+              {product.isLowestPrice30d && (
+                <span className="inline-block rounded bg-[#FACC15] px-1.5 py-0.5 text-[9px] font-extrabold text-neutral-950 leading-none whitespace-nowrap">
+                  30d Low
+                </span>
+              )}
+            </div>
             <div className="flex flex-wrap items-baseline gap-x-1.5 tabular-nums">
-              <span className="text-[13.5px] sm:text-[15px] font-extrabold text-neutral-950">
+              <span className="text-[14px] sm:text-[15px] font-extrabold text-neutral-950">
                 {formatINR(activeVariant.sellingPrice)}
               </span>
               {activeVariant.mrp > activeVariant.sellingPrice && (
-                <span className="text-[10.5px] text-neutral-400 line-through">
+                <span className="text-[11px] text-neutral-400 line-through">
                   {formatINR(activeVariant.mrp)}
                 </span>
               )}
             </div>
 
-            {product.isLowestPrice30d && (
-              <span className="mt-1 inline-block rounded bg-[#FACC15] px-1.5 py-0.5 text-[9px] font-extrabold text-neutral-950 leading-none">
-                Lowest in 30 days
-              </span>
-            )}
-
             {showRemoveFromWishlist && (
               <button
                 type="button"
                 onClick={() => toggleWishlist(product.id)}
-                className="mt-1.5 text-[10px] font-semibold text-neutral-500 underline decoration-dashed underline-offset-2 hover:text-red-600 cursor-pointer block"
+                className="mt-1.5 text-[10.5px] font-semibold text-neutral-500 underline decoration-dashed underline-offset-2 hover:text-red-600 cursor-pointer block"
               >
                 Remove
               </button>

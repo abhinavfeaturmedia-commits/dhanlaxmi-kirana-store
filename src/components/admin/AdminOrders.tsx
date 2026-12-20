@@ -265,7 +265,7 @@ export const AdminOrders: React.FC = () => {
           className="responsive-table-region"
         >
           <table
-            className="responsive-table text-xs"
+            className="responsive-table orders-compact-mobile text-xs"
             style={
               {
                 '--col-2': '"Customer"',
@@ -710,18 +710,56 @@ export const AdminOrders: React.FC = () => {
                 )}
               </div>
 
-              {/* Snapshot Items */}
+              {/* Snapshot Items with Full Itemized Bill Breakdown */}
               <div>
                 <h3 className="font-bold text-neutral-900 mb-2">Historical Order Snapshot</h3>
                 <div className="divide-y divide-neutral-100 border border-neutral-200/80 rounded-2xl px-4 bg-white">
                   {activeOrder.itemsSnapshot.map((item) => (
                     <div key={item.id} className="py-2.5 flex justify-between gap-2">
                       <span className="text-neutral-700">
-                        {item.productName} ({item.variantLabel}) × {item.quantity}
+                        {item.productName} · {item.variantLabel} × {item.quantity}
                       </span>
-                      <span className="font-mono-num font-semibold text-neutral-900">{formatINR(item.lineTotal)}</span>
+                      <span className="font-mono-num font-semibold text-neutral-900 shrink-0">{formatINR(item.lineTotal)}</span>
                     </div>
                   ))}
+                  <div className="py-2.5 space-y-1 text-[11px] tabular-nums">
+                    <div className="flex justify-between text-neutral-700 font-medium">
+                      <span>Items Subtotal</span>
+                      <span className="font-mono-num">
+                        {formatINR(
+                          activeOrder.subtotal > 0
+                            ? activeOrder.subtotal
+                            : activeOrder.itemsSnapshot.reduce((sum, it) => sum + it.lineTotal, 0)
+                        )}
+                      </span>
+                    </div>
+                    {activeOrder.discountTotal > 0 && (
+                      <div className="flex justify-between text-[#0C831F] font-semibold">
+                        <span>
+                          Coupon Discount{activeOrder.couponCode ? ` (${activeOrder.couponCode})` : ''}
+                        </span>
+                        <span className="font-mono-num">-{formatINR(activeOrder.discountTotal)}</span>
+                      </div>
+                    )}
+                    <div className="flex justify-between text-neutral-600">
+                      <span>Delivery Fee</span>
+                      <span className={`font-mono-num ${activeOrder.deliveryFee === 0 ? 'text-[#0C831F] font-bold' : ''}`}>
+                        {activeOrder.deliveryFee === 0 ? 'FREE' : formatINR(activeOrder.deliveryFee)}
+                      </span>
+                    </div>
+                    {Boolean(activeOrder.riderTip) && (
+                      <div className="flex justify-between text-[#0C831F] font-semibold">
+                        <span>Delivery Partner Tip</span>
+                        <span className="font-mono-num">{formatINR(activeOrder.riderTip || 0)}</span>
+                      </div>
+                    )}
+                    {activeOrder.taxTotal > 0 && (
+                      <div className="flex justify-between text-neutral-500">
+                        <span>Included GST</span>
+                        <span className="font-mono-num">{formatINR(activeOrder.taxTotal)}</span>
+                      </div>
+                    )}
+                  </div>
                   <div className="py-3 flex justify-between font-bold text-neutral-950 text-sm">
                     <span>Grand Total</span>
                     <span className="font-mono-num">{formatINR(activeOrder.grandTotal)}</span>

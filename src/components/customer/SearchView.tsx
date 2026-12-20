@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bookmark, ChevronRight, Mic, Plus, Search, Sparkles, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { matchesProductSearch } from '../../utils/pricing';
+import { formatINR, matchesProductSearch } from '../../utils/pricing';
 import { ProductVisual } from '../ProductVisual';
 import { PaginationBar } from '../ui/PaginationBar';
 import { ProductCard } from './ProductCard';
@@ -15,6 +15,17 @@ interface SearchViewProps {
   onOpenWishlist?: () => void;
   onBack?: () => void;
 }
+
+const POPULAR_SEARCH_CHIPS = [
+  'Atta',
+  'Kanda',
+  'Gokul Dahi',
+  'Gul',
+  'Tel',
+  'Masala',
+  'Haldi',
+  'Milk',
+];
 
 export const SearchView: React.FC<SearchViewProps> = ({
   query,
@@ -194,6 +205,13 @@ export const SearchView: React.FC<SearchViewProps> = ({
     }
   };
 
+  const computeRecipeTotal = (productIds: string[]) =>
+    productIds.reduce((sum, pid) => {
+      const prod = products.find((p) => p.id === pid);
+      if (!prod) return sum;
+      return sum + (prod.variants?.[0]?.sellingPrice ?? prod.sellingPrice);
+    }, 0);
+
   const handleVoiceInput = () => {
     const SpeechRec =
       (window as unknown as { SpeechRecognition?: new () => any }).SpeechRecognition ||
@@ -272,6 +290,27 @@ export const SearchView: React.FC<SearchViewProps> = ({
       {/* When search input is empty: Blinkit Screen 7 Discovery Feed */}
       {!normalized ? (
         <div className="space-y-6">
+          {/* Popular Kolhapuri Quick Search Chips (always 1-tap away!) */}
+          <section className="space-y-2">
+            <h2 className="text-sm font-extrabold text-neutral-950">Popular searches</h2>
+            <div className="flex flex-wrap gap-2">
+              {POPULAR_SEARCH_CHIPS.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => {
+                    onChangeQuery(term);
+                    addRecentSearch(term);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-white border border-[#DCE1EA] px-3.5 py-2 text-xs font-bold text-neutral-800 hover:border-[#0C831F] hover:text-[#0C831F] cursor-pointer min-h-[36px]"
+                >
+                  <Search className="w-3 h-3 text-[#0C831F]" aria-hidden="true" />
+                  <span>{term}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
           {/* Recent Searches Chips */}
           {recentSearches.length > 0 && (
             <section className="space-y-2">
@@ -340,7 +379,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
               <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
                 Your wishlist
               </h2>
-              <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
                 {wishlistPreview.map((product) => (
                   <ProductCard
                     key={product.id}
@@ -369,7 +408,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
               Dairy &amp; Morning Breads
             </h2>
-            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
               {quickShelfDairy.map((product) => (
                 <ProductCard
                   key={product.id}
@@ -386,7 +425,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
             <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
               Chips, Chai &amp; Crisps
             </h2>
-            <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
               {quickShelfSnacks.map((product) => (
                 <ProductCard
                   key={product.id}
@@ -403,38 +442,38 @@ export const SearchView: React.FC<SearchViewProps> = ({
             <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
               Cooking ideas
             </h2>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 sm:gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
               {visibleRecipes.slice(0, 6).map((recipe) => (
                 <article
                   key={recipe.id}
                   className="blinkit-surface rounded-2xl overflow-hidden flex flex-col"
                 >
-                  <div className="aspect-square relative bg-[#F4F6FB]">
+                  <div className="aspect-[4/3] relative bg-[#F4F6FB]">
                     <img
                       src={recipe.imageUrl}
                       alt={recipe.title}
                       loading="lazy"
                       className="w-full h-full object-cover"
                     />
-                    <span className="absolute bottom-1.5 left-1.5 rounded bg-white/95 px-1.5 py-0.5 text-[9px] font-extrabold text-neutral-900">
+                    <span className="absolute bottom-1.5 left-1.5 rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-extrabold text-neutral-900">
                       {recipe.prepMins} mins
                     </span>
                   </div>
-                  <div className="p-2 flex flex-col flex-1">
-                    <span className="inline-block w-fit rounded bg-[#FEF7E0] px-1 py-0.5 text-[9px] font-bold text-[#785200]">
+                  <div className="p-2.5 flex flex-col flex-1">
+                    <span className="inline-block w-fit rounded bg-[#FEF7E0] px-1.5 py-0.5 text-[9.5px] font-bold text-[#785200]">
                       {recipe.tag}
                     </span>
-                    <h3 className="mt-1 text-[11px] font-extrabold text-neutral-900 leading-tight line-clamp-2">
+                    <h3 className="mt-1 text-xs font-extrabold text-neutral-900 leading-tight line-clamp-2">
                       {recipe.title}
                     </h3>
                     <button
                       type="button"
                       onClick={() => addRecipeToCart(recipe.id)}
-                      className="mt-auto pt-1.5 w-full"
+                      className="mt-auto pt-2 w-full cursor-pointer"
                     >
-                      <span className="blinkit-add-btn w-full h-7 rounded-lg text-[10px] font-extrabold inline-flex items-center justify-center gap-0.5">
-                        <Plus className="w-3 h-3" />
-                        Add kit
+                      <span className="blinkit-add-btn w-full min-h-[34px] px-2 rounded-lg text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 tabular-nums">
+                        <Plus className="w-3 h-3 shrink-0" aria-hidden="true" />
+                        Add {recipe.productIds.length} · {formatINR(computeRecipeTotal(recipe.productIds))}
                       </span>
                     </button>
                   </div>
@@ -445,7 +484,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
         </div>
       ) : loadingSearch && !serverSearchPage && localMatchingProducts.length === 0 ? (
         <section
-          className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3 skeleton"
+          className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3 skeleton"
           aria-busy="true"
           inert
           aria-hidden="true"
@@ -463,7 +502,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
           <p className="text-xs sm:text-sm text-neutral-600">
             Showing <strong className="text-neutral-950 tabular-nums">{totalSearchMatches}</strong> result{totalSearchMatches === 1 ? '' : 's'} for &ldquo;{query.trim()}&rdquo;
           </p>
-          <div className="grid grid-cols-3 sm:grid-cols-4 lg:grid-cols-6 gap-2 sm:gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
             {matchingProducts.map((product) => (
               <ProductCard
                 key={product.id}

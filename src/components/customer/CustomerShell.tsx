@@ -188,8 +188,14 @@ export const CustomerShell: React.FC = () => {
 
   useEffect(() => {
     document.documentElement.dataset.theme = appearanceMode;
+    const metaScheme = document.querySelector('meta[name="color-scheme"]');
+    if (metaScheme) {
+      metaScheme.setAttribute('content', appearanceMode === 'dark' ? 'dark' : 'light');
+    }
     return () => {
       document.documentElement.dataset.theme = 'light';
+      const restoreMeta = document.querySelector('meta[name="color-scheme"]');
+      if (restoreMeta) restoreMeta.setAttribute('content', 'light dark');
     };
   }, [appearanceMode]);
 
@@ -361,7 +367,7 @@ export const CustomerShell: React.FC = () => {
                 type="button"
                 onClick={() => (isLoggedIn ? setTab('account') : setLoginOpen(true))}
                 aria-label={isLoggedIn ? 'Open your account' : 'Log in or sign up'}
-                className="relative w-9 h-9 rounded-full bg-white/95 border border-black/[0.08] flex items-center justify-center text-neutral-900 shadow-xs hover:border-[#0C831F] cursor-pointer"
+                className="hidden md:flex relative w-9 h-9 rounded-full bg-white/95 border border-black/[0.08] items-center justify-center text-neutral-900 shadow-xs hover:border-[#0C831F] cursor-pointer"
               >
                 <User className="w-4 h-4" />
                 {isLoggedIn && (
@@ -487,10 +493,14 @@ export const CustomerShell: React.FC = () => {
       {/* Sentinel for scroll-state sticky bar */}
       <div ref={stickySentinelRef} className="h-px w-full pointer-events-none" aria-hidden="true" />
 
-      {/* Compact Sticky Single-Row Search & Navigation Bar (kept mounted in Search on desktop for unified header + cart) */}
+      {/* Compact Sticky Single-Row Search & Navigation Bar (hidden on mobile for Search, Orders & Account to avoid double bars) */}
       {tab !== 'checkout' && (
-        <header className={`blinkit-sticky-wrap ${isStickyBarStuck ? 'is-stuck' : ''}`}>
-          <div className="blinkit-sticky-bar bg-white/98 backdrop-blur-md border-b border-[#EAECEF]">
+        <header
+          className={`blinkit-sticky-wrap ${isStickyBarStuck ? 'is-stuck' : ''} ${
+            tab === 'search' || tab === 'orders' || tab === 'account' ? 'hidden md:block' : ''
+          }`}
+        >
+          <div className="blinkit-sticky-bar bg-white border-b border-[#EAECEF]">
             <div className="max-w-7xl mx-auto px-3.5 sm:px-6 py-2 flex items-center justify-between gap-2 sm:gap-3">
               {/* Blinkit Rounded Search Input with Mic */}
               <div className="relative flex-1 min-w-0 max-w-xl flex items-center">
@@ -503,15 +513,15 @@ export const CustomerShell: React.FC = () => {
                     setSearchQuery(e.target.value);
                     setTab('search');
                   }}
-                  placeholder='Search "atta", "kanda", "gokul dahi", "masala"...'
+                  placeholder="Search atta, kanda, dahi..."
                   aria-label="Search groceries"
-                  className="w-full h-[40px] rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] pl-9 pr-10 text-xs sm:text-sm font-medium text-neutral-900 placeholder:text-neutral-500 focus:bg-white focus:border-[#0C831F] focus:outline-none"
+                  className="w-full h-[42px] rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] pl-9 pr-10 text-xs sm:text-sm font-medium text-neutral-900 placeholder:text-neutral-500 focus:bg-white focus:border-[#0C831F] focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={handleVoiceSearchTrigger}
                   aria-label="Voice search groceries"
-                  className="absolute right-1.5 w-8 h-8 rounded-lg flex items-center justify-center text-neutral-600 hover:text-[#0C831F] hover:bg-neutral-100 cursor-pointer"
+                  className="absolute right-1 w-9 h-9 rounded-lg flex items-center justify-center text-neutral-600 hover:text-[#0C831F] hover:bg-neutral-100 cursor-pointer"
                 >
                   <Mic className="w-4 h-4" />
                 </button>
@@ -547,9 +557,13 @@ export const CustomerShell: React.FC = () => {
                 })}
               </nav>
 
-              {/* Install App (all screens) + Desktop Emerald Cart CTA */}
+              {/* Install App (Home on mobile + all screens on sm+ except Account) + Desktop Emerald Cart CTA */}
               <div className="flex items-center gap-2 shrink-0">
-                <PWAInstallButton compact mobileShort />
+                {tab !== 'account' && (
+                  <span className={tab === 'home' ? 'inline-flex' : 'hidden sm:inline-flex'}>
+                    <PWAInstallButton compact mobileShort />
+                  </span>
+                )}
                 <button
                   type="button"
                   onClick={() => setCartOpen(true)}
@@ -639,40 +653,40 @@ export const CustomerShell: React.FC = () => {
         </div>
       </main>
 
-      {/* Quiet Kolhapur Brand Footer (Blinkit Emotional Watermark + Desktop Store Links) */}
+      {/* Quiet Kolhapur Brand Footer (Brand Watermark + Contact Details on Mobile & Desktop) */}
       {tab !== 'checkout' && (
         <footer
           className={`border-t border-[#EAECEF] bg-white ${
-            showFloatingCart ? 'pb-40 md:pb-10' : 'pb-24 md:pb-6'
+            showFloatingCart ? 'pb-36 md:pb-8' : 'pb-20 md:pb-6'
           }`}
         >
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-7 space-y-5">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-5 space-y-3.5">
             <div className="select-none">
-              <p className="text-2xl sm:text-4xl font-extrabold text-neutral-300 tracking-tight leading-none">
+              <p className="text-xl sm:text-3xl font-extrabold text-neutral-400 tracking-tight leading-tight">
                 Kolhapur&apos;s trusted same-day kirana{' '}
                 <span aria-hidden="true" className="text-rose-400">
                   ♥
                 </span>
               </p>
-              <p className="mt-1.5 text-sm font-extrabold text-neutral-400">
-                {storeSettings.storeName.toLowerCase()}
+              <p className="mt-1 text-xs font-extrabold text-neutral-500">
+                {storeSettings.storeName}
               </p>
             </div>
 
-            <div className="hidden md:flex flex-wrap items-center justify-between gap-4 pt-4 border-t border-[#F1F3F7] text-xs text-neutral-500">
-              <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#F1F3F7] text-xs text-neutral-600">
+              <div className="flex items-start sm:items-center gap-2.5">
                 <StoreLogo size="sm" lazy decorative />
-                <div>
-                  <p>
+                <div className="space-y-1">
+                  <p className="leading-snug">
                     <strong className="text-neutral-900">{storeSettings.storeName}</strong> ·{' '}
                     {storeSettings.address}
                   </p>
-                  <div className="flex flex-wrap items-center gap-4 text-[11px] mt-0.5">
+                  <div className="flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[11px]">
                     <a
                       href={`tel:${storeSettings.phone.replace(/\s+/g, '')}`}
-                      className="inline-flex items-center gap-1 font-semibold text-neutral-700 hover:text-[#0C831F]"
+                      className="inline-flex items-center gap-1 font-semibold text-neutral-800 hover:text-[#0C831F]"
                     >
-                      <Phone className="w-3 h-3 text-[#0C831F]" />
+                      <Phone className="w-3.5 h-3.5 text-[#0C831F]" aria-hidden="true" />
                       <span className="font-mono-num">{storeSettings.phone}</span>
                     </a>
                     {storeSettings.whatsapp && (
@@ -682,11 +696,11 @@ export const CustomerShell: React.FC = () => {
                         rel="noopener noreferrer"
                         className="inline-flex items-center gap-1 font-semibold text-[#0C831F] hover:underline"
                       >
-                        <MessageCircle className="w-3 h-3" />
-                        <span>WhatsApp Order Desk</span>
+                        <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>WhatsApp</span>
                       </a>
                     )}
-                    <span>
+                    <span className="text-neutral-500">
                       Open {storeSettings.openTime} – {storeSettings.closeTime}
                     </span>
                   </div>
@@ -739,7 +753,7 @@ export const CustomerShell: React.FC = () => {
       {tab !== 'checkout' && (
         <nav
           aria-label="Mobile navigation"
-          className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white/98 backdrop-blur-md border-t border-[#EAECEF] shadow-[0_-4px_16px_rgba(15,23,42,0.05)] safe-bottom-bar min-h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] grid grid-cols-5 items-center"
+          className="md:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#EAECEF] shadow-[0_-4px_16px_rgba(15,23,42,0.06)] safe-bottom-bar min-h-[calc(3.5rem+env(safe-area-inset-bottom,0px))] grid grid-cols-5 items-center"
         >
           {[
             { id: 'home', label: 'Home', Icon: Home },

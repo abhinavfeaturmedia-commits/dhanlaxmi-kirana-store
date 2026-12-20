@@ -36,19 +36,19 @@ const COMPACT_MILESTONES: Array<{
 }> = [
   {
     key: 'confirmed',
-    label: 'Confirmed',
+    label: 'Accepted',
     minIndex: 0,
     matchStatuses: ['Order Placed', 'Order Accepted'],
   },
   {
     key: 'preparing',
-    label: 'Preparing',
+    label: 'Packing',
     minIndex: 2,
     matchStatuses: ['Processing', 'Packed', 'Ready for Delivery'],
   },
   {
     key: 'on_the_way',
-    label: 'On the Way',
+    label: 'Out for Delivery',
     minIndex: 5,
     matchStatuses: ['Out for Delivery'],
   },
@@ -99,14 +99,12 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
     ? ORDER_STATUS_SEQUENCE.indexOf(activeOrder.status)
     : -1;
 
-  // Rider marker position along the stylized dark map route
+  // Honest rider marker position: stays parked at the Store until Out for Delivery
   const riderCoords = useMemo(() => {
-    if (!activeOrder || activeOrder.status === 'Cancelled') return { x: 82, y: 148 };
-    if (activeIndex >= 6) return { x: 318, y: 54 };
-    if (activeIndex >= 5) return { x: 246, y: 74 };
-    if (activeIndex >= 3) return { x: 154, y: 114 };
-    if (activeIndex >= 2) return { x: 136, y: 134 };
-    return { x: 86, y: 148 };
+    if (!activeOrder || activeOrder.status === 'Cancelled') return { x: 80, y: 150 };
+    if (activeIndex >= 6) return { x: 318, y: 54 }; // Delivered -> Doorstep
+    if (activeIndex >= 5) return { x: 222, y: 108 }; // Out for Delivery -> En route
+    return { x: 80, y: 150 }; // Placed / Accepted / Processing / Packed / Ready -> At Store
   }, [activeOrder, activeIndex]);
 
   const activeCompactStage = useMemo(() => {
@@ -425,9 +423,13 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                           {activeOrder.assignedDriverName || `${storeSettings.storeName} Dispatch`}
                         </p>
                         <p className="text-xs text-neutral-500 truncate">
-                          {activeOrder.assignedDriverName
-                            ? `Your delivery partner · ${storeSettings.storeName}`
-                            : `Assigning delivery partner · ${storeSettings.storeName}`}
+                          {activeIndex >= 5
+                            ? 'Out for delivery to your doorstep'
+                            : activeIndex >= 6
+                              ? 'Delivered from store'
+                              : activeOrder.assignedDriverName
+                                ? 'Assigned · Packing at store'
+                                : 'Assigning partner · Packing at store'}
                         </p>
                       </div>
                     </div>
@@ -468,48 +470,64 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                       Every packing and verification update from {storeSettings.storeName}
                     </p>
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      onClick={() => reorderFromOrder(activeOrder)}
-                      className="blinkit-btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold min-h-[40px] cursor-pointer"
-                    >
-                      <RotateCcw className="w-3.5 h-3.5" />
-                      Reorder Items
-                    </button>
-                    <a
-                      href={`tel:${storeSettings.phone.replace(/\s+/g, '')}`}
-                      className="apple-btn inline-flex items-center gap-1.5 rounded-full border border-neutral-200/90 bg-white px-4 py-2 text-xs font-bold text-neutral-800 hover:bg-neutral-50 min-h-[40px]"
-                    >
-                      <Phone className="w-3.5 h-3.5 text-[#0C831F]" />
-                      Call Store
-                    </a>
-                    {storeSettings.whatsapp && (
-                      <a
-                        href={`https://wa.me/${storeSettings.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(
-                          `Hello ${storeSettings.storeName}, I need help with Order #${activeOrder.orderNumber}.`
-                        )}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="apple-btn inline-flex items-center gap-1.5 rounded-full border border-green-200 bg-green-50/70 px-4 py-2 text-xs font-bold text-[#16A34A] hover:bg-green-100/70 min-h-[40px]"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        WhatsApp
-                      </a>
-                    )}
-                    {(['Order Placed', 'Order Accepted', 'Processing'] as const).includes(
+                  {(() => {
+                    const isActiveOrder = !['Delivered', 'Cancelled'].includes(activeOrder.status);
+                    const canCancel = (['Order Placed', 'Order Accepted', 'Processing'] as const).includes(
                       activeOrder.status as 'Order Placed' | 'Order Accepted' | 'Processing'
-                    ) && (
-                      <button
-                        type="button"
-                        onClick={() => void cancelCustomerOrder(activeOrder.id)}
-                        className="apple-btn inline-flex items-center gap-1.5 rounded-full border border-red-200 bg-red-50 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-100 min-h-[40px] cursor-pointer"
-                      >
-                        <XCircle className="w-3.5 h-3.5" />
-                        Cancel Order
-                      </button>
-                    )}
-                  </div>
+                    );
+                    return (
+                      <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                        <a
+                          href={`tel:${storeSettings.phone.replace(/\s+/g, '')}`}
+                          className={`${
+                            isActiveOrder
+                              ? 'blinkit-btn-primary text-white'
+                              : 'apple-btn border border-neutral-200/90 bg-white text-neutral-800 hover:bg-neutral-50'
+                          } inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold min-h-[40px]`}
+                        >
+                          <Phone className={`w-3.5 h-3.5 ${isActiveOrder ? 'text-white' : 'text-[#0C831F]'}`} aria-hidden="true" />
+                          Call Store
+                        </a>
+                        {storeSettings.whatsapp && (
+                          <a
+                            href={`https://wa.me/${storeSettings.whatsapp.replace(/\D/g, '')}?text=${encodeURIComponent(
+                              `Hello ${storeSettings.storeName}, I need help with Order #${activeOrder.orderNumber}.`
+                            )}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="apple-btn inline-flex items-center gap-1.5 rounded-xl border border-green-200 bg-green-50/70 px-4 py-2 text-xs font-bold text-[#15803D] hover:bg-green-100/70 min-h-[40px]"
+                          >
+                            <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                            WhatsApp
+                          </a>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => reorderFromOrder(activeOrder)}
+                          className={`${
+                            isActiveOrder
+                              ? 'apple-btn-secondary'
+                              : 'blinkit-btn-primary'
+                          } inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-extrabold min-h-[40px] cursor-pointer`}
+                        >
+                          <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                          Reorder Items
+                        </button>
+                        {canCancel && (
+                          <div className="w-full pt-2 mt-1 border-t border-neutral-100 flex justify-end">
+                            <button
+                              type="button"
+                              onClick={() => void cancelCustomerOrder(activeOrder.id)}
+                              className="apple-btn inline-flex items-center gap-1.5 rounded-xl border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 min-h-[38px] cursor-pointer"
+                            >
+                              <XCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                              Cancel Order
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
                 </div>
 
                 {/* 8-Status Kirana Timeline */}
@@ -648,25 +666,51 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                     {activeOrder.itemsSnapshot.map((item) => (
                       <div key={item.id} className="flex justify-between gap-2 text-neutral-600">
                         <span className="truncate">
-                          {item.productName} ({item.variantLabel}) × {item.quantity}
+                          {item.productName} · {item.variantLabel} × {item.quantity}
                         </span>
                         <span className="shrink-0 font-medium text-neutral-800">
                           {formatINR(item.lineTotal)}
                         </span>
                       </div>
                     ))}
-                    {activeOrder.taxTotal > 0 && (
-                      <div className="flex justify-between gap-2 text-[11px] text-neutral-500">
-                        <span>Included GST</span>
-                        <span>{formatINR(activeOrder.taxTotal)}</span>
+                    <div className="pt-2 mt-1 border-t border-neutral-200/80 space-y-1">
+                      <div className="flex justify-between gap-2 text-neutral-700 font-medium">
+                        <span>Items Subtotal</span>
+                        <span>
+                          {formatINR(
+                            activeOrder.subtotal > 0
+                              ? activeOrder.subtotal
+                              : activeOrder.itemsSnapshot.reduce((sum, it) => sum + it.lineTotal, 0)
+                          )}
+                        </span>
                       </div>
-                    )}
-                    {Boolean(activeOrder.riderTip) && (
-                      <div className="flex justify-between gap-2 text-[11px] text-[#0C831F] font-semibold">
-                        <span>Delivery Partner Tip</span>
-                        <span>{formatINR(activeOrder.riderTip || 0)}</span>
+                      {activeOrder.discountTotal > 0 && (
+                        <div className="flex justify-between gap-2 text-[#0C831F] font-semibold">
+                          <span>
+                            Coupon Discount{activeOrder.couponCode ? ` (${activeOrder.couponCode})` : ''}
+                          </span>
+                          <span>-{formatINR(activeOrder.discountTotal)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between gap-2 text-neutral-600">
+                        <span>Delivery Fee</span>
+                        <span className={activeOrder.deliveryFee === 0 ? 'text-[#0C831F] font-bold' : ''}>
+                          {activeOrder.deliveryFee === 0 ? 'FREE' : formatINR(activeOrder.deliveryFee)}
+                        </span>
                       </div>
-                    )}
+                      {Boolean(activeOrder.riderTip) && (
+                        <div className="flex justify-between gap-2 text-[11px] text-[#0C831F] font-semibold">
+                          <span>Delivery Partner Tip</span>
+                          <span>{formatINR(activeOrder.riderTip || 0)}</span>
+                        </div>
+                      )}
+                      {activeOrder.taxTotal > 0 && (
+                        <div className="flex justify-between gap-2 text-[11px] text-neutral-500">
+                          <span>Included GST (already in prices)</span>
+                          <span>{formatINR(activeOrder.taxTotal)}</span>
+                        </div>
+                      )}
+                    </div>
                     {activeOrder.paymentStatus === 'failed' && activeOrder.failureReason && (
                       <div
                         role="alert"

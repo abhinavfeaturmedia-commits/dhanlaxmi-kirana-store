@@ -134,6 +134,13 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     return recipes.filter((r) => r.productIds.includes(product.id)).slice(0, 3);
   }, [recipes, product]);
 
+  const computeRecipeTotal = (productIds: string[]) =>
+    productIds.reduce((sum, pid) => {
+      const prod = products.find((p) => p.id === pid);
+      if (!prod) return sum;
+      return sum + (prod.variants?.[0]?.sellingPrice ?? prod.sellingPrice);
+    }, 0);
+
   const variants = product
     ? product.variants?.length
       ? product.variants
@@ -378,7 +385,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               {similarProducts.length > 0 && (
                 <section className="bg-white rounded-2xl border border-[#EAECEF] p-3.5 space-y-2.5">
                   <h2 className="text-sm font-extrabold text-neutral-950">Similar products</h2>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {similarProducts.map((item) => (
                       <ProductCard
                         key={item.id}
@@ -396,7 +403,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
               {peopleAlsoBought.length > 0 && (
                 <section className="bg-white rounded-2xl border border-[#EAECEF] p-3.5 space-y-2.5">
                   <h2 className="text-sm font-extrabold text-neutral-950">People also bought</h2>
-                  <div className="grid grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
                     {peopleAlsoBought.map((item) => (
                       <ProductCard
                         key={item.id}
@@ -435,9 +442,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                         <button
                           type="button"
                           onClick={() => addRecipeToCart(contextualRecipes[0].id)}
-                          className="blinkit-btn-primary w-fit rounded-lg px-3 py-1.5 text-[11px] font-extrabold cursor-pointer"
+                          className="blinkit-btn-primary w-fit rounded-lg px-3 py-2 text-[11px] font-extrabold cursor-pointer tabular-nums"
                         >
-                          + Add recipe kit
+                          + Add {contextualRecipes[0].productIds.length} items · {formatINR(computeRecipeTotal(contextualRecipes[0].productIds))}
                         </button>
                       </div>
                     </div>
@@ -462,9 +469,9 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                             <button
                               type="button"
                               onClick={() => addRecipeToCart(rec.id)}
-                              className="mt-auto pt-1.5 text-[10px] font-extrabold text-[#0C831F] text-left cursor-pointer"
+                              className="mt-auto pt-1.5 text-[10.5px] font-extrabold text-[#0C831F] text-left cursor-pointer tabular-nums"
                             >
-                              + Add kit
+                              + Add {rec.productIds.length} items · {formatINR(computeRecipeTotal(rec.productIds))}
                             </button>
                           </div>
                         </div>

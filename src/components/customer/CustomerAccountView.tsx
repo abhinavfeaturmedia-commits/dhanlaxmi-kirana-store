@@ -21,7 +21,6 @@ import {
   RotateCcw,
   Share2,
   ShoppingBag,
-  SlidersHorizontal,
   Sun,
   Trash2,
   User as UserIcon,
@@ -71,7 +70,7 @@ const SECTION_TITLES: Record<AccountSection, string> = {
   recipes: 'Bookmarked recipes',
   payments: 'Payment settings',
   rewards: 'Your collected rewards',
-  preferences: 'Content preferences',
+  preferences: 'Pure Veg Mode',
   help: 'Help & Support',
 };
 
@@ -119,7 +118,7 @@ const ResponsiveDetailPane: React.FC<{
               <X className="w-4 h-4" />
             </button>
           </div>
-          <div className="overflow-y-auto p-3.5 space-y-4">{children}</div>
+          <div className="overflow-y-auto p-3.5 safe-sheet-bottom space-y-4">{children}</div>
         </div>
       )}
     </dialog>
@@ -301,24 +300,27 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     [orders, user?.uid]
   );
 
-  const primaryPhoneOrEmail = user?.email || 'Kolhapur Shopper · Sign in with Google to sync orders';
+  const primaryEmail = user?.email || 'Sign in with Google to sync orders';
+  const greetingName = user?.displayName?.trim()
+    ? `Hi, ${user.displayName.trim().split(' ')[0]}`
+    : 'Your account';
 
   const isSignedIn = Boolean(user);
 
   return (
     <div className="max-w-5xl mx-auto pb-8 space-y-4">
-      {/* Blinkit Screen 4: Warm Yellow Header Wash + Avatar + Phone + 3 Quick-Action Bento Tiles */}
+      {/* Warm Yellow Header Wash + Friendly Greeting + 2 Quick-Action Tiles */}
       <section className="rounded-3xl overflow-hidden border border-[#EAECEF] bg-white shadow-xs">
         <div className="blinkit-header-gradient px-5 pt-6 pb-5 text-center relative">
           <div className="absolute top-3.5 right-3.5">
             <PWAInstallButton compact />
           </div>
           <div className="w-16 h-16 mx-auto rounded-full bg-white border-2 border-white shadow-sm flex items-center justify-center text-neutral-700">
-            <UserIcon className="w-8 h-8" />
+            <UserIcon className="w-8 h-8" aria-hidden="true" />
           </div>
-          <h1 className="mt-2.5 text-lg font-extrabold text-neutral-950">Your account</h1>
-          <p className="text-xs font-mono-num font-semibold text-neutral-700 mt-0.5">
-            {primaryPhoneOrEmail}
+          <h1 className="mt-2.5 text-lg font-extrabold text-neutral-950">{greetingName}</h1>
+          <p className="text-xs font-medium text-neutral-700 mt-0.5 truncate max-w-xs mx-auto">
+            {primaryEmail}
           </p>
           {totalLifetimeSavings > 0 && (
             <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] border border-[#2563EB]/20 px-3 py-1 text-[11px] font-extrabold text-[#2563EB]">
@@ -365,42 +367,59 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-[340px_1fr] gap-4 items-start">
         {/* Left Column: Blinkit Screen 4 Stacked Preference & Menu Groups */}
         <div className="space-y-3">
-          {/* Appearance Switch + Green-Bordered Content Preferences (NEW) */}
-          <div className="space-y-2">
-            <button
-              type="button"
-              onClick={() => setAppearanceMode(appearanceMode === 'light' ? 'dark' : 'light')}
-              className="w-full bg-white rounded-2xl border border-[#EAECEF] px-4 py-3 flex items-center justify-between text-left cursor-pointer hover:border-neutral-300"
-            >
-              <span className="inline-flex items-center gap-3 text-xs font-bold text-neutral-900">
+          {/* Clear Appearance Segmented Switch + Direct Inline Pure Veg Mode Switch */}
+          <div className="space-y-2.5">
+            <div className="bg-white rounded-2xl border border-[#EAECEF] px-4 py-3 flex items-center justify-between gap-3">
+              <span className="inline-flex items-center gap-2.5 text-xs font-bold text-neutral-900">
                 {appearanceMode === 'light' ? (
-                  <Sun className="w-4 h-4 text-amber-500" />
+                  <Sun className="w-4 h-4 text-amber-500" aria-hidden="true" />
                 ) : (
-                  <Moon className="w-4 h-4 text-indigo-500" />
+                  <Moon className="w-4 h-4 text-indigo-400" aria-hidden="true" />
                 )}
                 Appearance
               </span>
-              <span className="rounded-lg bg-[#F4F6FB] px-2.5 py-1 text-[10px] font-extrabold uppercase text-[#2563EB]">
-                {appearanceMode}
-              </span>
-            </button>
+              <div
+                role="group"
+                aria-label="Theme appearance"
+                className="apple-segmented inline-flex items-center gap-0.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed={appearanceMode === 'light'}
+                  data-active={appearanceMode === 'light'}
+                  onClick={() => setAppearanceMode('light')}
+                  className="apple-segmented-item inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-neutral-600 cursor-pointer min-h-[28px]"
+                >
+                  <Sun className="w-3 h-3" aria-hidden="true" />
+                  Light
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={appearanceMode === 'dark'}
+                  data-active={appearanceMode === 'dark'}
+                  onClick={() => setAppearanceMode('dark')}
+                  className="apple-segmented-item inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold text-neutral-600 cursor-pointer min-h-[28px]"
+                >
+                  <Moon className="w-3 h-3" aria-hidden="true" />
+                  Dark
+                </button>
+              </div>
+            </div>
 
-            <button
-              type="button"
-              onClick={() => openSection('preferences')}
-              className="w-full bg-white rounded-2xl border-[1.5px] border-[#0C831F] px-4 py-3 flex items-center justify-between text-left cursor-pointer"
-            >
-              <span className="inline-flex items-center gap-3 text-xs font-bold text-neutral-900">
-                <SlidersHorizontal className="w-4 h-4 text-[#0C831F]" />
-                Content preferences
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="rounded bg-[#0C831F] px-1.5 py-0.5 text-[9px] font-extrabold text-white">
-                  NEW
-                </span>
-                <ChevronRight className="w-4 h-4 text-neutral-400" />
-              </span>
-            </button>
+            <div className="bg-white rounded-2xl border border-[#EAECEF] px-4 py-3">
+              <AppleSwitch
+                checked={vegOnlyPreference}
+                onChange={(val) => {
+                  setVegOnlyPreference(val);
+                  showToast(val ? 'Pure Veg Mode enabled' : 'Showing all groceries');
+                }}
+                label="Pure Veg Mode"
+                description="Hide non-veg items across Home, Search & Recipes"
+                accent="green"
+                size="sm"
+                labelPosition="left"
+              />
+            </div>
           </div>
 
           {/* Group 1: Your Information */}
@@ -441,21 +460,11 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                 className="w-full px-4 py-3 flex items-center justify-between text-left text-xs font-semibold text-neutral-800 hover:bg-neutral-50 cursor-pointer"
               >
                 <span className="inline-flex items-center gap-3">
-                  <Bookmark className="w-4 h-4 text-neutral-500" />
+                  <Bookmark className="w-4 h-4 text-neutral-500" aria-hidden="true" />
                   Your wishlist ({wishlistIds.length})
                 </span>
-                <ChevronRight className="w-4 h-4 text-neutral-400" />
+                <ChevronRight className="w-4 h-4 text-neutral-400" aria-hidden="true" />
               </button>
-
-              <div className="px-4 py-3 flex items-center justify-between text-xs text-neutral-700">
-                <span className="inline-flex items-center gap-3 font-semibold">
-                  <FileText className="w-4 h-4 text-neutral-500" />
-                  Store GSTIN
-                </span>
-                <span className="font-mono-num text-[11px] text-neutral-500">
-                  {storeSettings.gstNumber}
-                </span>
-              </div>
             </div>
           </div>
 
@@ -493,36 +502,42 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
             </div>
           </div>
 
-          {/* Group 3: Other Information */}
+          {/* Group 3: Store Information & Sharing */}
           <div className="bg-white rounded-2xl border border-[#EAECEF] overflow-hidden">
-            <p className="px-4 pt-3 pb-1 text-xs font-extrabold text-neutral-950">Other Information</p>
+            <p className="px-4 pt-3 pb-1 text-xs font-extrabold text-neutral-950">Store information</p>
             <div className="divide-y divide-[#F1F3F7]">
+              <div className="px-4 py-3 flex items-center justify-between gap-2 text-xs text-neutral-700">
+                <span className="inline-flex items-center gap-3 font-semibold shrink-0">
+                  <FileText className="w-4 h-4 text-neutral-500" aria-hidden="true" />
+                  Store GSTIN
+                </span>
+                <span className="font-mono-num text-[11px] text-neutral-500 truncate">
+                  {storeSettings.gstNumber}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={() => void handleShareApp()}
                 className="w-full px-4 py-3 flex items-center justify-between text-left text-xs font-semibold text-neutral-800 hover:bg-neutral-50 cursor-pointer"
               >
                 <span className="inline-flex items-center gap-3">
-                  <Share2 className="w-4 h-4 text-neutral-500" />
+                  <Share2 className="w-4 h-4 text-neutral-500" aria-hidden="true" />
                   Share the app
                 </span>
-                <ChevronRight className="w-4 h-4 text-neutral-400" />
+                <ChevronRight className="w-4 h-4 text-neutral-400" aria-hidden="true" />
               </button>
             </div>
           </div>
 
-          {/* Auth Button Card (One-Click Google Login Only) */}
+          {/* Auth Button Card (Separated Clearly Below Store Info) */}
           {isSignedIn ? (
             <button
               type="button"
               onClick={() => void signOutUser()}
-              className="w-full bg-white rounded-2xl border border-[#EAECEF] px-4 py-3 flex items-center justify-between text-xs font-extrabold text-neutral-900 hover:bg-red-50/40 cursor-pointer"
+              className="w-full bg-red-50/70 rounded-2xl border border-red-200 px-4 py-3 flex items-center justify-center gap-2 text-xs font-extrabold text-red-700 hover:bg-red-100/70 cursor-pointer min-h-[44px]"
             >
-              <span className="inline-flex items-center gap-2.5">
-                <LogOut className="w-4 h-4 text-neutral-600" />
-                Log out
-              </span>
-              <ChevronRight className="w-4 h-4 text-neutral-400" />
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+              Sign Out
             </button>
           ) : (
             <button
@@ -531,15 +546,15 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                 if (onOpenLogin) onOpenLogin();
                 else void signInWithGoogle();
               }}
-              className="blinkit-btn-primary w-full rounded-2xl px-4 py-3 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+              className="blinkit-btn-primary w-full rounded-2xl px-4 py-3 text-xs font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer min-h-[44px]"
             >
-              <LogIn className="w-4 h-4" />
+              <LogIn className="w-4 h-4" aria-hidden="true" />
               Continue with Google
             </button>
           )}
 
           <p className="text-center text-[11px] font-bold text-neutral-400 pt-1">
-            dhanlaxmi kirana · Kolhapur v2.0
+            {storeSettings.storeName} · Kolhapur v2.0
           </p>
         </div>
 

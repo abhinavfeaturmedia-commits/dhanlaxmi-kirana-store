@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowUpDown, Filter, Search, Sparkles } from 'lucide-react';
+import { ArrowUpDown, Filter, Sparkles } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { ProductVisual } from '../ProductVisual';
 import { PaginationBar } from '../ui/PaginationBar';
@@ -17,7 +17,6 @@ export const CategoryView: React.FC<CategoryViewProps> = ({
   selectedCategoryId,
   onSelectCategory,
   onInspectProduct,
-  onOpenSearch,
 }) => {
   const {
     categories,
@@ -211,38 +210,26 @@ export const CategoryView: React.FC<CategoryViewProps> = ({
 
   return (
     <div className="blinkit-surface rounded-2xl overflow-x-clip mb-4">
-      {/* Aisle Title Strip */}
-      <div className="px-3.5 sm:px-5 py-3 border-b border-[#EAECEF] bg-white flex items-center justify-between gap-3">
-        <div className="min-w-0">
-          <h1 className="text-sm sm:text-lg font-extrabold text-neutral-950 truncate">
-            {isDealsVirtual
-              ? 'Best Deals & Value Offers'
-              : isAllVirtual
-                ? 'All Groceries'
-                : activeCategory?.name || 'All Groceries'}
-          </h1>
-          <p className="text-[11px] text-neutral-500 truncate">
-            {totalCategoryProducts} item{totalCategoryProducts === 1 ? '' : 's'} · Same-day ({storeSettings.deliveryRadiusKm} km) · 7-day slots
-          </p>
-        </div>
-        {onOpenSearch && (
-          <button
-            type="button"
-            onClick={onOpenSearch}
-            aria-label="Search in groceries"
-            className="w-8 h-8 rounded-full bg-[#F4F6FB] hover:bg-neutral-200 flex items-center justify-center text-neutral-700 shrink-0 cursor-pointer"
-          >
-            <Search className="w-4 h-4" />
-          </button>
-        )}
+      {/* Compact Aisle Title Strip (no redundant Search icon — sticky bar sits right above) */}
+      <div className="px-3.5 sm:px-5 py-2.5 border-b border-[#EAECEF] bg-white flex items-baseline justify-between gap-2">
+        <h1 className="text-sm sm:text-lg font-extrabold text-neutral-950 truncate">
+          {isDealsVirtual
+            ? 'Best Deals & Value Offers'
+            : isAllVirtual
+              ? 'All Groceries'
+              : activeCategory?.name || 'All Groceries'}
+        </h1>
+        <p className="text-[11px] font-semibold text-neutral-500 whitespace-nowrap shrink-0">
+          {totalCategoryProducts} {totalCategoryProducts === 1 ? 'item' : 'items'}
+        </p>
       </div>
 
-      {/* Blinkit Screen 11 Split-Pane Layout on Mobile & Desktop */}
-      <div className="grid grid-cols-[76px_1fr] sm:grid-cols-[120px_1fr] md:grid-cols-[200px_1fr] items-start min-h-[calc(100dvh-11rem)] bg-[#F4F6FB]">
+      {/* Split-Pane Layout on Mobile & Desktop */}
+      <div className="grid grid-cols-[82px_1fr] sm:grid-cols-[120px_1fr] md:grid-cols-[200px_1fr] items-start bg-[#F4F6FB]">
         {/* Left Sticky Vertical Thumbnail Rail */}
         <aside
           aria-label="Grocery Aisles"
-          className="sticky top-[3.6rem] self-start max-h-[calc(100dvh-7rem)] overflow-y-auto no-scrollbar bg-white border-r border-[#EAECEF] pt-1 pb-28 sm:pb-8"
+          className="sticky top-[3.6rem] self-start max-h-[calc(100dvh-7.5rem)] overflow-y-auto no-scrollbar bg-white border-r border-[#EAECEF] pt-1 pb-6 sm:pb-8"
         >
           {(
             [
@@ -330,7 +317,7 @@ export const CategoryView: React.FC<CategoryViewProps> = ({
         </aside>
 
         {/* Right Product Grid + Filter Chips + Mid-Feed Merchandising Breaks */}
-        <div className="min-w-0 p-2 sm:p-4 pb-20 sm:pb-8 space-y-3">
+        <div className="min-w-0 p-2 sm:p-4 pb-6 sm:pb-8 space-y-3">
           {/* Lightweight Filter & Sort Chip Strip */}
           <div className="blinkit-carousel-track gap-1.5 pb-1">
             <button
@@ -523,26 +510,27 @@ export const CategoryView: React.FC<CategoryViewProps> = ({
                   ))}
                 </div>
               )}
-
-              {totalPages > 1 && (
-                <div className="bg-white rounded-2xl border border-[#EAECEF] overflow-hidden">
-                  <PaginationBar
-                    page={page}
-                    totalPages={totalPages}
-                    totalItems={totalCategoryProducts}
-                    itemLabel="groceries"
-                    disabled={loadingPage}
-                    onPageChange={(next) => {
-                      setPage(next);
-                      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
-                    }}
-                  />
-                </div>
-              )}
             </div>
           )}
         </div>
       </div>
+
+      {/* Full-width pagination bar (avoids awkward empty void below the left rail) */}
+      {totalPages > 1 && (
+        <div className="bg-white border-t border-[#EAECEF] overflow-hidden">
+          <PaginationBar
+            page={page}
+            totalPages={totalPages}
+            totalItems={totalCategoryProducts}
+            itemLabel="groceries"
+            disabled={loadingPage}
+            onPageChange={(next) => {
+              setPage(next);
+              if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 };

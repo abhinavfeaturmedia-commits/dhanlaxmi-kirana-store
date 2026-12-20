@@ -49,20 +49,23 @@ const NAV_ITEMS: Array<{
   id: AdminSection;
   label: string;
   shortLabel: string;
+  group: 'Operations' | 'Catalog' | 'Growth' | 'Store';
   Icon: React.ComponentType<{ className?: string }>;
 }> = [
-  { id: 'overview', label: 'Overview', shortLabel: 'Overview', Icon: BarChart3 },
-  { id: 'orders', label: 'Orders', shortLabel: 'Orders', Icon: ShoppingBag },
-  { id: 'products', label: 'Products', shortLabel: 'Products', Icon: Package },
-  { id: 'categories', label: 'Categories', shortLabel: 'Aisles', Icon: FolderTree },
-  { id: 'inventory', label: 'Inventory', shortLabel: 'Stock', Icon: Boxes },
-  { id: 'customers', label: 'Customers', shortLabel: 'Shoppers', Icon: Users },
-  { id: 'payments', label: 'Payments', shortLabel: 'Payments', Icon: CreditCard },
-  { id: 'delivery', label: 'Delivery', shortLabel: 'Delivery', Icon: Truck },
-  { id: 'offers', label: 'Offers & Coupons', shortLabel: 'Offers', Icon: Tag },
-  { id: 'settings', label: 'Store Settings', shortLabel: 'Settings', Icon: Settings },
-  { id: 'staff', label: 'Staff & Audit', shortLabel: 'Staff', Icon: Shield },
+  { id: 'overview', label: 'Overview', shortLabel: 'Overview', group: 'Operations', Icon: BarChart3 },
+  { id: 'orders', label: 'Orders', shortLabel: 'Orders', group: 'Operations', Icon: ShoppingBag },
+  { id: 'delivery', label: 'Delivery', shortLabel: 'Delivery', group: 'Operations', Icon: Truck },
+  { id: 'payments', label: 'Payments', shortLabel: 'Payments', group: 'Operations', Icon: CreditCard },
+  { id: 'products', label: 'Products', shortLabel: 'Products', group: 'Catalog', Icon: Package },
+  { id: 'categories', label: 'Categories', shortLabel: 'Categories', group: 'Catalog', Icon: FolderTree },
+  { id: 'inventory', label: 'Inventory', shortLabel: 'Stock', group: 'Catalog', Icon: Boxes },
+  { id: 'customers', label: 'Customers', shortLabel: 'Customers', group: 'Growth', Icon: Users },
+  { id: 'offers', label: 'Offers & Coupons', shortLabel: 'Offers', group: 'Growth', Icon: Tag },
+  { id: 'settings', label: 'Store Settings', shortLabel: 'Settings', group: 'Store', Icon: Settings },
+  { id: 'staff', label: 'Staff & Audit', shortLabel: 'Staff', group: 'Store', Icon: Shield },
 ];
+
+const NAV_GROUPS = ['Operations', 'Catalog', 'Growth', 'Store'] as const;
 
 interface AdminShellProps {
   onSwitchToStorefront: () => void;
@@ -426,58 +429,69 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         )}
       </div>
 
-      <nav aria-label={isDrawer ? 'Mobile admin navigation' : 'Admin navigation'} className="flex-1 overflow-y-auto p-3 space-y-1">
-        {visibleNav.map(({ id, label, Icon }) => {
-          const active = effectiveSection === id;
+      <nav aria-label={isDrawer ? 'Mobile admin' : 'Admin'} className="flex-1 overflow-y-auto px-3 py-2.5 space-y-3">
+        {NAV_GROUPS.map((groupName) => {
+          const items = visibleNav.filter((item) => item.group === groupName);
+          if (items.length === 0) return null;
           return (
-            <button
-              key={id}
-              type="button"
-              aria-current={active ? 'page' : undefined}
-              onClick={() => {
-                setSection(id);
-                if (isDrawer) closeDrawer();
-              }}
-              className={`apple-btn touch-target w-full flex items-center justify-between gap-2.5 rounded-xl px-3.5 py-2.5 text-xs font-medium min-h-[42px] cursor-pointer ${
-                active
-                  ? 'bg-[#0C831F] text-white font-bold shadow-sm shadow-[#0C831F]/25'
-                  : 'text-neutral-700 hover:bg-[#F0F9F1]/70 hover:text-neutral-950'
-              }`}
-            >
-              <span className="flex items-center gap-2.5 min-w-0">
-                <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="truncate">{label}</span>
-              </span>
-              {id === 'orders' && pendingOrdersCount > 0 && (
-                <span
-                  className={`text-[11px] font-mono-num font-bold ${
-                    active ? 'text-emerald-100' : 'text-[#0C831F]'
-                  }`}
-                >
-                  {pendingOrdersCount}
-                </span>
-              )}
-              {id === 'inventory' && lowStockCount > 0 && (
-                <span
-                  className={`text-[11px] font-mono-num font-bold ${
-                    active ? 'text-amber-100' : 'text-amber-700'
-                  }`}
-                >
-                  {lowStockCount}
-                </span>
-              )}
-            </button>
+            <div key={groupName} className="space-y-0.5">
+              <p className="px-3 pb-1 text-[10px] font-extrabold uppercase tracking-wider text-neutral-400">
+                {groupName}
+              </p>
+              {items.map(({ id, label, Icon }) => {
+                const active = effectiveSection === id;
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-current={active ? 'page' : undefined}
+                    onClick={() => {
+                      setSection(id);
+                      if (isDrawer) closeDrawer();
+                    }}
+                    className={`apple-btn w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-2 text-xs font-medium min-h-[38px] cursor-pointer ${
+                      active
+                        ? 'bg-[#0C831F] text-white font-bold shadow-sm shadow-[#0C831F]/25'
+                        : 'text-neutral-700 hover:bg-[#F0F9F1]/70 hover:text-neutral-950'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{label}</span>
+                    </span>
+                    {id === 'orders' && pendingOrdersCount > 0 && (
+                      <span
+                        className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-mono-num font-extrabold flex items-center justify-center ${
+                          active ? 'bg-white/20 text-white' : 'bg-[#0C831F] text-white'
+                        }`}
+                      >
+                        {pendingOrdersCount}
+                      </span>
+                    )}
+                    {id === 'inventory' && lowStockCount > 0 && (
+                      <span
+                        className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-mono-num font-extrabold flex items-center justify-center ${
+                          active ? 'bg-amber-300 text-amber-950' : 'bg-amber-500 text-white'
+                        }`}
+                      >
+                        {lowStockCount}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
           );
         })}
       </nav>
 
-      {/* Role Access Switcher (Owner only) & Storefront Jump */}
-      <div className="p-4 border-t border-black/[0.06] space-y-3 bg-neutral-50/75 shrink-0">
+      {/* Role Access Switcher (Owner only), Storefront Jump & Separated Sign Out */}
+      <div className="p-3.5 border-t border-black/[0.06] space-y-2.5 bg-neutral-50/90 shrink-0">
         {isVerifiedOwner ? (
           <div>
             <label
               htmlFor={isDrawer ? 'admin-role-select-drawer' : 'admin-role-select'}
-              className="block text-[11px] font-semibold text-neutral-500 mb-1.5"
+              className="block text-[10.5px] font-semibold text-neutral-500 mb-1"
             >
               Active Role View (Owner Preview)
             </label>
@@ -510,18 +524,6 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           type="button"
           onClick={() => {
             if (isDrawer) closeDrawer();
-            void signOutUser();
-          }}
-          className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 min-h-[38px] cursor-pointer"
-        >
-          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-          Sign Out
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            if (isDrawer) closeDrawer();
             onSwitchToStorefront();
           }}
           className="apple-btn-secondary touch-target w-full inline-flex items-center justify-center gap-2 rounded-full px-3.5 py-2 text-xs font-bold min-h-[40px] cursor-pointer"
@@ -529,6 +531,20 @@ export const AdminShell: React.FC<AdminShellProps> = ({
           <Store className="w-4 h-4 text-[#0C831F]" aria-hidden="true" />
           View Customer Store
         </button>
+
+        <div className="pt-1.5 border-t border-black/[0.06]">
+          <button
+            type="button"
+            onClick={() => {
+              if (isDrawer) closeDrawer();
+              void signOutUser();
+            }}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-full border border-red-200 bg-red-50 px-3.5 py-2 text-xs font-bold text-red-700 hover:bg-red-100 min-h-[38px] cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+            Sign Out
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -628,10 +644,10 @@ export const AdminShell: React.FC<AdminShellProps> = ({
         </main>
       </div>
 
-      {/* Mobile-First Thumb Bottom Navigation Bar for Store Owners */}
+      {/* Solid White Mobile-First Bottom Navigation Bar (prevents text bleed-through) */}
       <nav
-        aria-label="Mobile admin quick navigation"
-        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 apple-glass border-t border-black/[0.06] shadow-[0_-4px_16px_rgba(15,23,42,0.05)] safe-bottom-bar grid items-center"
+        aria-label="Mobile admin quick links"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-30 bg-white border-t border-[#EAECEF] shadow-[0_-4px_16px_rgba(15,23,42,0.08)] safe-bottom-bar grid items-center"
         style={{
           gridTemplateColumns: `repeat(${mobileQuickTabs.length + 1}, minmax(0, 1fr))`,
         }}
@@ -644,6 +660,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
               : id === 'inventory' && lowStockCount > 0
                 ? lowStockCount
                 : 0;
+          const isLowStockBadge = id === 'inventory';
 
           return (
             <button
@@ -661,7 +678,11 @@ export const AdminShell: React.FC<AdminShellProps> = ({
                   aria-hidden="true"
                 />
                 {badge > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-[#0C831F] text-white text-[9px] font-mono-num font-extrabold flex items-center justify-center">
+                  <span
+                    className={`absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full text-white text-[9px] font-mono-num font-extrabold flex items-center justify-center ${
+                      isLowStockBadge ? 'bg-amber-500' : 'bg-[#0C831F]'
+                    }`}
+                  >
                     {badge}
                   </span>
                 )}
