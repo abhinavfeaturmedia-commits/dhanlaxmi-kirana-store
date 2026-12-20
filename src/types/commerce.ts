@@ -158,6 +158,8 @@ export interface OrderItemSnapshot {
   lineTotal: number;
 }
 
+export type LocationSource = 'gps' | 'map_pin' | 'driver_verified';
+
 export interface DeliveryAddress {
   id?: string;
   label?: string;
@@ -171,6 +173,10 @@ export interface DeliveryAddress {
   landmark?: string;
   instructions?: string;
   isDefault?: boolean;
+  lat?: number;
+  lng?: number;
+  distanceKm?: number;
+  locationSource?: LocationSource;
 }
 
 export interface SavedAddress extends DeliveryAddress {
@@ -317,6 +323,9 @@ export interface StoreSettings {
   holidayMode: boolean;
   deliveryEnabled: boolean;
   deliveryRadiusKm: number;
+  storeLat?: number;
+  storeLng?: number;
+  enforceDeliveryRadius?: boolean;
   defaultDeliveryFee: number;
   freeDeliveryThreshold: number;
   minOrderValue: number;

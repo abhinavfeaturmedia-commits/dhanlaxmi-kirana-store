@@ -69,6 +69,10 @@ async function ensureIncrementalMigrations(db: Client): Promise<void> {
     `ALTER TABLE payment_intents ADD COLUMN order_draft_json TEXT`,
     `ALTER TABLE coupons ADD COLUMN usage_limit INTEGER`,
     `ALTER TABLE coupons ADD COLUMN per_user_limit INTEGER`,
+    `ALTER TABLE addresses ADD COLUMN lat REAL`,
+    `ALTER TABLE addresses ADD COLUMN lng REAL`,
+    `ALTER TABLE addresses ADD COLUMN distance_km REAL`,
+    `ALTER TABLE addresses ADD COLUMN location_source TEXT`,
   ];
   for (const sql of alterStatements) {
     try {

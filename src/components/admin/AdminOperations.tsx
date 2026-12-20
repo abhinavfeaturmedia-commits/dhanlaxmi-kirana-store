@@ -11,7 +11,10 @@ import { SelectDropdown } from '../ui/SelectDropdown';
 import { ImageUploadControl } from './ImageUploadControl';
 import { TimePicker } from '../ui/TimePicker';
 import { UpiQrMatrix } from '../UpiQrMatrix';
+import { getStoreCoords } from '../../utils/location';
 import type { Banner, Coupon, DeliveryZone, StaffMember, StaffRole } from '../../types/commerce';
+
+const LocationPinPicker = React.lazy(() => import('../maps/LocationPinPicker'));
 
 const BANNER_IMAGES = [
   { label: 'Fresh Morning Produce', url: GENERATED_IMAGES.heroProduce },
@@ -35,6 +38,7 @@ export const AdminDelivery: React.FC = () => {
     defaultDeliveryFee: storeSettings.defaultDeliveryFee,
     freeDeliveryThreshold: storeSettings.freeDeliveryThreshold,
     minOrderValue: storeSettings.minOrderValue,
+    enforceDeliveryRadius: Boolean(storeSettings.enforceDeliveryRadius),
   });
   const [savingRules, setSavingRules] = useState(false);
 
@@ -44,12 +48,14 @@ export const AdminDelivery: React.FC = () => {
       defaultDeliveryFee: storeSettings.defaultDeliveryFee,
       freeDeliveryThreshold: storeSettings.freeDeliveryThreshold,
       minOrderValue: storeSettings.minOrderValue,
+      enforceDeliveryRadius: Boolean(storeSettings.enforceDeliveryRadius),
     });
   }, [
     storeSettings.deliveryRadiusKm,
     storeSettings.defaultDeliveryFee,
     storeSettings.freeDeliveryThreshold,
     storeSettings.minOrderValue,
+    storeSettings.enforceDeliveryRadius,
   ]);
 
   const [confirmZoneDelete, setConfirmZoneDelete] = useState<DeliveryZone | null>(null);
@@ -77,6 +83,7 @@ export const AdminDelivery: React.FC = () => {
         defaultDeliveryFee: Math.max(0, Number(ruleDraft.defaultDeliveryFee) || 0),
         freeDeliveryThreshold: Math.max(0, Number(ruleDraft.freeDeliveryThreshold) || 0),
         minOrderValue: Math.max(0, Number(ruleDraft.minOrderValue) || 0),
+        enforceDeliveryRadius: ruleDraft.enforceDeliveryRadius,
       });
     } finally {
       setSavingRules(false);
@@ -177,6 +184,19 @@ export const AdminDelivery: React.FC = () => {
               className="apple-input w-full rounded-xl px-3.5 py-2 font-mono-num min-h-[40px]"
             />
           </div>
+        </div>
+        <div className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] px-4 py-3">
+          <AppleSwitch
+            checked={ruleDraft.enforceDeliveryRadius}
+            onChange={(checked) =>
+              setRuleDraft((d) => ({ ...d, enforceDeliveryRadius: checked }))
+            }
+            label="Block orders beyond delivery radius"
+            description="When OFF (recommended first), far pins only show a warning. Turn ON once your shop map pin is exact."
+            accent="orange"
+            size="sm"
+            labelPosition="left"
+          />
         </div>
         <div className="flex justify-end">
           <button
@@ -628,6 +648,32 @@ export const AdminSettings: React.FC = () => {
             className="apple-input w-full rounded-xl px-3.5 py-2 text-sm min-h-[42px]"
           />
         </div>
+
+        <React.Suspense
+          fallback={
+            <div className="rounded-2xl border border-[#DCE1EA] bg-[#F8FAFC] p-4 flex items-center justify-center gap-2 text-xs text-neutral-600 h-44">
+              <Loader2 className="w-4 h-4 animate-spin text-[#0C831F]" />
+              Loading shop pin map...
+            </div>
+          }
+        >
+          <LocationPinPicker
+            value={getStoreCoords(draft)}
+            showStoreReference={false}
+            heightClassName="h-52 sm:h-60"
+            title="Shop Map Pin (Starting Point for All Distances)"
+            subtitle="Slide the green pin straight onto Dhanlaxmi Kirana Store's shutter door, then click Save Store Settings below."
+            gpsButtonLabel="Use Shop GPS"
+            ariaLabel="Shop location pin map"
+            onChange={(coords) =>
+              setDraft((prev) => ({
+                ...prev,
+                storeLat: coords.lat,
+                storeLng: coords.lng,
+              }))
+            }
+          />
+        </React.Suspense>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div>

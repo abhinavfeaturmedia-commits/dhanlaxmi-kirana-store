@@ -22,6 +22,12 @@ import {
 } from '../../src/utils/deliveryAuth.ts';
 import { buildUpiAppIntentUrl, validateUpiUtr, type UpiAppId } from '../../src/utils/upiIntent.ts';
 import { generateDeliverySchedulePlan } from '../../src/utils/calendar.ts';
+import {
+  calculateDistanceKm,
+  getStoreCoords,
+  sanitizeAndComputeOrderAddress,
+  sanitizeCoords,
+} from '../../src/utils/location.ts';
 import type {
   CartItem,
   CodCollectionMethod,
@@ -1050,6 +1056,25 @@ export class TursoStoreService extends TursoCatalogRepo {
     }
 
     const activeSettings = await this.getStoreSettings();
+    const sanitizedAddress = sanitizeAndComputeOrderAddress(
+      {
+        ...params.deliveryAddress,
+        phone: normalizeIndianPhone(params.deliveryAddress.phone || cleanPhone),
+      },
+      activeSettings
+    );
+    if (
+      activeSettings.enforceDeliveryRadius &&
+      typeof sanitizedAddress.distanceKm === 'number' &&
+      activeSettings.deliveryRadiusKm > 0 &&
+      sanitizedAddress.distanceKm > activeSettings.deliveryRadiusKm
+    ) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: `This pinned spot is about ${sanitizedAddress.distanceKm.toFixed(1)} km away, beyond our ${activeSettings.deliveryRadiusKm} km delivery radius.`,
+      };
+    }
     const calc = validation.calculation;
     const riderTip = validation.riderTip || 0;
     const payableTotal = validation.payableTotal ?? roundMoney(calc.grandTotal + riderTip);
@@ -1143,10 +1168,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       userId,
       customerName: params.customerName.trim(),
       customerPhone: cleanPhone,
-      deliveryAddress: {
-        ...params.deliveryAddress,
-        phone: normalizeIndianPhone(params.deliveryAddress.phone || cleanPhone),
-      },
+      deliveryAddress: sanitizedAddress,
       itemsSnapshot,
       subtotal: calc.subtotal,
       mrpTotal: calc.mrpTotal,
@@ -2350,6 +2372,101 @@ export class TursoStoreService extends TursoCatalogRepo {
       await this.bumpTxVersion(tx, 'orders_version', now);
       await tx.commit();
       return { ok: true, statusCode: 200, order: nextOrder, driverOrder: projectOrderForDriver(nextOrder) };
+    } catch (err) {
+      await tx.rollback().catch(() => {});
+      throw err;
+    }
+  }
+
+  /**
+   * Blinkit-style doorstep pin correction: lets the assigned delivery partner record
+   * the exact gate coordinates, recomputes authoritative distanceKm, and optionally
+   * updates the customer's matching saved address so future deliveries hit the exact gate.
+   */
+  public async driverUpdateOrderPin(params: {
+    orderId: string;
+    driver: VerifiedDriverSession;
+    lat: number;
+    lng: number;
+    saveToCustomerAddress?: boolean;
+  }) {
+    await ensureDatabaseReady(this.db);
+    const coords = sanitizeCoords(params.lat, params.lng);
+    if (!coords) {
+      return { ok: false, statusCode: 400, error: 'Valid GPS coordinates (latitude and longitude) are required.' };
+    }
+    const res = await this.db.execute({ sql: `SELECT * FROM orders WHERE id = ? LIMIT 1`, args: [params.orderId] });
+    if (res.rows.length === 0) return { ok: false, statusCode: 404, error: 'Order not found.' };
+    const target = rowToOrder(res.rows[0]);
+    if (target.assignedDriverId !== params.driver.driverId) {
+      return { ok: false, statusCode: 403, error: 'Only the assigned delivery partner can update this gate pin.' };
+    }
+    if (target.status === 'Cancelled') {
+      return { ok: false, statusCode: 409, error: 'Cannot update gate pin for a cancelled order.' };
+    }
+
+    const activeSettings = await this.getStoreSettings();
+    const distanceKm = calculateDistanceKm(getStoreCoords(activeSettings), coords).estimatedRoadKm;
+    const now = new Date().toISOString();
+    const nextAddress: DeliveryAddress = {
+      ...target.deliveryAddress,
+      lat: coords.lat,
+      lng: coords.lng,
+      distanceKm,
+      locationSource: 'driver_verified',
+    };
+    const nextOrder: Order = {
+      ...target,
+      deliveryAddress: nextAddress,
+      updatedAt: now,
+    };
+
+    const tx = await this.db.transaction('write');
+    try {
+      await tx.execute({
+        sql: `UPDATE orders SET delivery_address_json = ?, updated_at = ? WHERE id = ?`,
+        args: [JSON.stringify(nextAddress), now, target.id],
+      });
+
+      let savedAddressUpdated = false;
+      if (params.saveToCustomerAddress !== false && target.userId && !target.userId.startsWith('guest-')) {
+        const updateRes = await tx.execute({
+          sql: `UPDATE addresses
+                SET lat = ?, lng = ?, distance_km = ?, location_source = 'driver_verified', updated_at = ?
+                WHERE user_id = ? AND pincode = ? AND LOWER(TRIM(house_flat)) = LOWER(TRIM(?))`,
+          args: [
+            coords.lat,
+            coords.lng,
+            distanceKm,
+            now,
+            target.userId,
+            target.deliveryAddress.pincode,
+            target.deliveryAddress.houseFlat,
+          ],
+        });
+        savedAddressUpdated = (updateRes.rowsAffected ?? 0) > 0;
+      }
+
+      await this.insertAuditTx(
+        tx,
+        params.driver.driverId,
+        params.driver.email || params.driver.phone || params.driver.driverId,
+        'delivery_driver',
+        'DRIVER_GATE_PIN_SAVED',
+        'orders',
+        target.id,
+        `${params.driver.name} verified exact gate pin for ${target.orderNumber} (${distanceKm.toFixed(1)} km)`,
+        now
+      );
+      await this.bumpTxVersion(tx, 'orders_version', now);
+      await tx.commit();
+      return {
+        ok: true,
+        statusCode: 200,
+        order: nextOrder,
+        driverOrder: projectOrderForDriver(nextOrder),
+        savedAddressUpdated,
+      };
     } catch (err) {
       await tx.rollback().catch(() => {});
       throw err;

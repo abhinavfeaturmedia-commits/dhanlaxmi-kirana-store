@@ -72,7 +72,16 @@ import { UpiAppLogo } from '../UpiAppLogo';
 import { UpiQrMatrix } from '../UpiQrMatrix';
 import { AppleSwitch } from '../ui/AppleSwitch';
 import { ProductCard } from './ProductCard';
-import type { DeliveryAddress, Order, PaymentMethod, Product } from '../../types/commerce';
+import {
+  formatDistanceLabel,
+  getAddressCoords,
+  getAddressDistanceKm,
+  getLocationSourceBadge,
+  getStoreCoords,
+} from '../../utils/location';
+import type { DeliveryAddress, LocationSource, Order, PaymentMethod, Product } from '../../types/commerce';
+
+const LocationPinPicker = React.lazy(() => import('../maps/LocationPinPicker'));
 
 interface CheckoutFlowProps {
   onBackToStore: () => void;
@@ -137,6 +146,10 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     landmark: defaultAddr?.landmark || '',
     instructions: defaultAddr?.instructions || '',
     label: defaultAddr?.label || 'Home',
+    ...(defaultAddr?.lat !== undefined ? { lat: defaultAddr.lat } : {}),
+    ...(defaultAddr?.lng !== undefined ? { lng: defaultAddr.lng } : {}),
+    ...(defaultAddr?.distanceKm !== undefined ? { distanceKm: defaultAddr.distanceKm } : {}),
+    ...(defaultAddr?.locationSource ? { locationSource: defaultAddr.locationSource } : {}),
   });
 
   // Pre-fill display name once user signs in with Google during checkout
@@ -383,6 +396,17 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   );
   const activeZone = matchedPinZone || deliveryZones[0];
   const isPincodeServiceable = !validateIndianPincode(form.pincode) || Boolean(matchedPinZone);
+  const storeCoords = useMemo(() => getStoreCoords(storeSettings), [storeSettings]);
+  const formPinCoords = useMemo(() => getAddressCoords(form), [form]);
+  const formDistanceKm = useMemo(
+    () => getAddressDistanceKm(form, storeSettings),
+    [form, storeSettings]
+  );
+  const isOutsideDeliveryRadius = Boolean(
+    formDistanceKm !== null &&
+      storeSettings.deliveryRadiusKm > 0 &&
+      formDistanceKm > storeSettings.deliveryRadiusKm
+  );
 
   const activeCalc = serverValidation?.calculation || cartSummary;
   const effectiveRiderTip = serverValidation ? serverValidation.riderTip : riderTip;
@@ -525,6 +549,10 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       landmark: addr.landmark || '',
       instructions: addr.instructions || '',
       label: addr.label || 'Home',
+      ...(addr.lat !== undefined ? { lat: addr.lat } : {}),
+      ...(addr.lng !== undefined ? { lng: addr.lng } : {}),
+      ...(addr.distanceKm !== undefined ? { distanceKm: addr.distanceKm } : {}),
+      ...(addr.locationSource ? { locationSource: addr.locationSource } : {}),
     });
     setSelectedPincode(addr.pincode);
     setFormError(null);
@@ -581,6 +609,14 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
           `Sorry, we currently deliver only to PINs ${supportedPincodes.join(', ')} in Kolhapur.`
         );
       }
+      return;
+    }
+
+    if (storeSettings.enforceDeliveryRadius && isOutsideDeliveryRadius && formDistanceKm !== null) {
+      setFormError(
+        `This pinned spot is about ${formatDistanceLabel(formDistanceKm)} away, beyond our ${storeSettings.deliveryRadiusKm} km delivery radius.`
+      );
+      setAddressDialogOpen(true);
       return;
     }
 
@@ -1736,8 +1772,19 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                     <MapPin className="w-4 h-4 text-[#0C831F]" />
                   </div>
                   <div className="min-w-0 text-xs">
-                    <p className="font-extrabold text-neutral-950 truncate">
-                      Delivering to {form.label || 'Home'}
+                    <p className="font-extrabold text-neutral-950 truncate flex items-center gap-1.5">
+                      <span>Delivering to {form.label || 'Home'}</span>
+                      {formDistanceKm !== null && (
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold border shrink-0 ${
+                            isOutsideDeliveryRadius
+                              ? 'bg-amber-50 border-amber-300 text-amber-900'
+                              : 'bg-[#F0F9F1] border-[#0C831F]/25 text-[#0C831F]'
+                          }`}
+                        >
+                          ~{formatDistanceLabel(formDistanceKm)}
+                        </span>
+                      )}
                     </p>
                     <p className="text-[11px] text-neutral-500 truncate">
                       {form.houseFlat && form.area
@@ -1747,6 +1794,17 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                     {validateIndianPincode(form.pincode) && !matchedPinZone && (
                       <p className="text-[10.5px] font-bold text-red-700">
                         PIN {form.pincode} is outside our Kolhapur service zone ({supportedPincodes.join(', ')})
+                      </p>
+                    )}
+                    {isOutsideDeliveryRadius && (
+                      <p
+                        className={`text-[10.5px] font-bold ${
+                          storeSettings.enforceDeliveryRadius ? 'text-red-700' : 'text-amber-800'
+                        }`}
+                      >
+                        {storeSettings.enforceDeliveryRadius
+                          ? `Pin is beyond our ${storeSettings.deliveryRadiusKm} km delivery radius.`
+                          : `Heads up: Pin looks beyond ${storeSettings.deliveryRadiusKm} km from our shop.`}
                       </p>
                     )}
                   </div>
@@ -2585,8 +2643,13 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                           : 'border-[#EAECEF] bg-white'
                       }`}
                     >
-                      <p className="font-extrabold text-neutral-900">
-                        {addr.label || 'Home'} · {addr.fullName}
+                      <p className="font-extrabold text-neutral-900 flex items-center justify-between gap-2">
+                        <span>{addr.label || 'Home'} · {addr.fullName}</span>
+                        {addr.lat !== undefined && addr.lng !== undefined && (
+                          <span className="text-[10px] font-bold text-[#0C831F] shrink-0">
+                            {formatDistanceLabel(getAddressDistanceKm(addr, storeSettings)) || getLocationSourceBadge(addr.locationSource)}
+                          </span>
+                        )}
                       </p>
                       <p className="text-[11px] text-neutral-600 line-clamp-2 mt-0.5">
                         {addr.houseFlat}, {addr.street}, {addr.area} - {addr.pincode}
@@ -2611,6 +2674,56 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
             }}
             className="space-y-3"
           >
+            {addressDialogOpen && (
+              <React.Suspense
+                fallback={
+                  <div className="rounded-2xl border border-[#DCE1EA] bg-[#F8FAFC] p-4 flex items-center justify-center gap-2 text-xs text-neutral-600 h-44">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#0C831F]" />
+                    Loading free OpenStreetMap pin picker...
+                  </div>
+                }
+              >
+                <LocationPinPicker
+                  value={formPinCoords}
+                  storeCoords={storeCoords}
+                  deliveryRadiusKm={storeSettings.deliveryRadiusKm}
+                  heightClassName="h-48 sm:h-56"
+                  onChange={(coords, source: LocationSource) => {
+                    const est = getAddressDistanceKm(
+                      { lat: coords.lat, lng: coords.lng },
+                      storeSettings
+                    );
+                    setForm((f) => ({
+                      ...f,
+                      lat: coords.lat,
+                      lng: coords.lng,
+                      distanceKm: est ?? undefined,
+                      locationSource: source,
+                    }));
+                  }}
+                  onAddressDetected={(detected) => {
+                    setForm((f) => {
+                      const nextPin =
+                        detected.pincode && deliveryZones.some((z) => z.pincode === detected.pincode && z.active)
+                          ? detected.pincode
+                          : f.pincode;
+                      if (nextPin !== f.pincode) {
+                        userEditedPincodeRef.current = true;
+                        setSelectedPincode(nextPin);
+                      }
+                      return {
+                        ...f,
+                        street: f.street.trim() ? f.street : detected.street || f.street,
+                        area: f.area.trim() ? f.area : detected.area || f.area,
+                        city: detected.city || f.city || 'Kolhapur',
+                        pincode: nextPin,
+                      };
+                    });
+                  }}
+                />
+              </React.Suspense>
+            )}
+
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <span className="font-bold text-neutral-600">Save as:</span>
               {(['Home', 'Work', 'Other'] as const).map((lbl) => (

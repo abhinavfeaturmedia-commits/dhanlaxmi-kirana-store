@@ -150,6 +150,10 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
     landmark TEXT,
     instructions TEXT,
     is_default INTEGER NOT NULL DEFAULT 0,
+    lat REAL,
+    lng REAL,
+    distance_km REAL,
+    location_source TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   )`,

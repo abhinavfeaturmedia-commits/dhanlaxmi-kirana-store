@@ -1,12 +1,22 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { AlertCircle, Bike, CheckCircle, Phone, Printer, RefreshCw, ShieldCheck, X, XCircle } from 'lucide-react';
+import { AlertCircle, Bike, CheckCircle, ExternalLink, Loader2, MapPin, Phone, Printer, RefreshCw, ShieldCheck, X, XCircle } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { extractDeliverySlotNote, stripDeliverySlotTag } from '../../utils/calendar';
+import {
+  buildGoogleMapsDirectionsUrl,
+  formatDistanceLabel,
+  getAddressCoords,
+  getAddressDistanceKm,
+  getLocationSourceBadge,
+  getStoreCoords,
+} from '../../utils/location';
 import { canTransitionOrderStatus, formatINR, ORDER_STATUS_SEQUENCE } from '../../utils/pricing';
 import { PaginationBar } from '../ui/PaginationBar';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { StoreLogo } from '../StoreLogo';
 import type { Order, OrderStatus } from '../../types/commerce';
+
+const AdminOrdersMap = React.lazy(() => import('../maps/AdminOrdersMap'));
 
 const STATUS_TABS: Array<{ key: 'all' | OrderStatus; label: string }> = [
   { key: 'all', label: 'All Orders' },
@@ -96,6 +106,7 @@ export const AdminOrders: React.FC = () => {
     syncVersions.ordersVersion,
   ]);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [showOrdersMap, setShowOrdersMap] = useState(false);
   const [invoiceOrder, setInvoiceOrder] = useState<Order | null>(null);
   const [refundDialogState, setRefundDialogState] = useState<{
     order: Order;
@@ -181,15 +192,46 @@ export const AdminOrders: React.FC = () => {
             Accept orders, deduct inventory automatically, progress dispatch stages, refund, and print invoices
           </p>
         </div>
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder="Search order #, customer, phone..."
-          aria-label="Search orders"
-          className="apple-input rounded-full px-4 py-2 text-xs sm:text-sm w-full sm:w-auto sm:min-w-[240px] min-h-[40px]"
-        />
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <button
+            type="button"
+            onClick={() => setShowOrdersMap((v) => !v)}
+            className={`apple-btn inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold min-h-[40px] cursor-pointer border ${
+              showOrdersMap
+                ? 'bg-[#F0F9F1] border-[#0C831F] text-[#0C831F]'
+                : 'bg-white border-[#EAECEF] text-neutral-700 hover:bg-neutral-50'
+            }`}
+          >
+            <MapPin className="w-3.5 h-3.5 text-[#0C831F]" />
+            {showOrdersMap ? 'Hide Map' : 'View on Map'}
+          </button>
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search order #, customer, phone..."
+            aria-label="Search orders"
+            className="apple-input rounded-full px-4 py-2 text-xs sm:text-sm w-full sm:w-auto sm:min-w-[240px] min-h-[40px]"
+          />
+        </div>
       </div>
+
+      {showOrdersMap && (
+        <React.Suspense
+          fallback={
+            <div className="apple-surface rounded-2xl p-6 flex items-center justify-center gap-2 text-xs text-neutral-600 h-60">
+              <Loader2 className="w-4 h-4 animate-spin text-[#0C831F]" />
+              Loading free OpenStreetMap orders overview...
+            </div>
+          }
+        >
+          <AdminOrdersMap
+            orders={filtered}
+            storeSettings={storeSettings}
+            onSelectOrder={(orderId) => setSelectedOrderId(orderId)}
+          />
+        </React.Suspense>
+      )}
 
       {/* Status Filter Tabs */}
       <div className="tabs-fade-scroller flex items-center gap-1.5 pb-1">
@@ -274,6 +316,23 @@ export const AdminOrders: React.FC = () => {
                       <div>
                         <p className="font-semibold text-neutral-900">{o.customerName}</p>
                         <p className="text-[11px] text-neutral-500 font-mono-num">+91 {o.customerPhone}</p>
+                        {(() => {
+                          const dist = getAddressDistanceKm(o.deliveryAddress, storeSettings);
+                          if (dist === null) return null;
+                          const beyond = storeSettings.deliveryRadiusKm > 0 && dist > storeSettings.deliveryRadiusKm;
+                          return (
+                            <span
+                              className={`mt-1 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold border ${
+                                beyond
+                                  ? 'bg-red-50 border-red-200 text-red-700'
+                                  : 'bg-[#F0F9F1] border-[#0C831F]/25 text-[#0C831F]'
+                              }`}
+                            >
+                              <MapPin className="w-2.5 h-2.5" />
+                              ~{formatDistanceLabel(dist)}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </td>
                     <td className="px-4 py-3.5 text-neutral-600">
@@ -578,7 +637,22 @@ export const AdminOrders: React.FC = () => {
 
               {/* Customer & Address */}
               <div className="rounded-2xl border border-neutral-200/80 bg-white p-4">
-                <h3 className="font-bold text-neutral-900 mb-1.5">Customer &amp; Delivery Address</h3>
+                <div className="flex flex-wrap items-start justify-between gap-2 mb-1.5">
+                  <h3 className="font-bold text-neutral-900">Customer &amp; Delivery Address</h3>
+                  <a
+                    href={buildGoogleMapsDirectionsUrl(
+                      activeOrder.deliveryAddress,
+                      getStoreCoords(storeSettings)
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-full bg-[#F0F9F1] border border-[#0C831F]/25 px-2.5 py-1 text-[11px] font-bold text-[#0C831F] hover:bg-emerald-100/70"
+                  >
+                    <MapPin className="w-3 h-3" />
+                    <span>{getAddressCoords(activeOrder.deliveryAddress) ? 'Open Route' : 'Search Map'}</span>
+                    <ExternalLink className="w-2.5 h-2.5" />
+                  </a>
+                </div>
                 <p className="font-semibold text-neutral-800">{activeOrder.customerName}</p>
                 <p className="font-mono-num text-neutral-600">+91 {activeOrder.customerPhone}</p>
                 <p className="text-neutral-600 mt-1 leading-relaxed">
@@ -586,6 +660,36 @@ export const AdminOrders: React.FC = () => {
                   {activeOrder.deliveryAddress.area}, {activeOrder.deliveryAddress.city} -{' '}
                   {activeOrder.deliveryAddress.pincode}
                 </p>
+                {(() => {
+                  const dist = getAddressDistanceKm(activeOrder.deliveryAddress, storeSettings);
+                  const hasPin = Boolean(getAddressCoords(activeOrder.deliveryAddress));
+                  if (dist === null && !hasPin) return null;
+                  const beyond =
+                    dist !== null &&
+                    storeSettings.deliveryRadiusKm > 0 &&
+                    dist > storeSettings.deliveryRadiusKm;
+                  return (
+                    <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                      {dist !== null && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 border ${
+                            beyond
+                              ? 'bg-red-50 border-red-200 text-red-700'
+                              : 'bg-[#F0F9F1] border-[#0C831F]/25 text-[#0C831F]'
+                          }`}
+                        >
+                          ~{formatDistanceLabel(dist)} from store
+                          {beyond ? ` (beyond ${storeSettings.deliveryRadiusKm} km)` : ''}
+                        </span>
+                      )}
+                      {hasPin && (
+                        <span className="rounded-full bg-[#F4F6FB] border border-[#DCE1EA] px-2.5 py-0.5 text-neutral-700">
+                          {getLocationSourceBadge(activeOrder.deliveryAddress.locationSource)}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })()}
                 {activeOrder.deliveryAddress.instructions && (
                   (() => {
                     const bookedSlot = extractDeliverySlotNote(activeOrder.deliveryAddress.instructions);

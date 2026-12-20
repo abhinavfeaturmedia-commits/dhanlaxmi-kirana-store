@@ -775,6 +775,26 @@ export function createWorkerApp(deps?: WorkerDeps) {
     return c.json(result);
   });
 
+  app.post('/api/delivery/orders/:orderId/location-pin', async (c) => {
+    const service = getService(c.env);
+    const driver = await resolveDriverSession(c, service);
+    if (!driver) return c.json({ ok: false, error: 'Delivery partner sign-in required.' }, 401);
+    const body = await parseJsonBody<{
+      lat?: number;
+      lng?: number;
+      saveToCustomerAddress?: boolean;
+    }>(c);
+    const result = await service.driverUpdateOrderPin({
+      orderId: c.req.param('orderId'),
+      driver,
+      lat: Number(body.lat),
+      lng: Number(body.lng),
+      saveToCustomerAddress: body.saveToCustomerAddress,
+    });
+    if (!result.ok) return c.json({ ok: false, error: result.error }, result.statusCode as 400);
+    return c.json(result);
+  });
+
   app.post('/api/delivery/verify-cod-qr', async (c) => {
     const service = getService(c.env);
     const driver = await resolveDriverSession(c, service);

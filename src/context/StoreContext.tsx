@@ -351,6 +351,12 @@ interface StoreContextValue {
   startDeliveryOrder: (orderId: string) => Promise<void>;
   unclaimDeliveryOrder: (orderId: string, reason?: string) => Promise<void>;
   failDeliveryOrder: (orderId: string, reason: string) => Promise<void>;
+  updateDeliveryOrderPin: (params: {
+    orderId: string;
+    lat: number;
+    lng: number;
+    saveToCustomerAddress?: boolean;
+  }) => Promise<{ ok: boolean; order?: Order; error?: string }>;
   completeDeliveryOrder: (params: {
     orderId: string;
     collectionMethod?: CodCollectionMethod;
@@ -2179,6 +2185,31 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [handleDriverOrderMutation, showToast]
   );
 
+  const updateDeliveryOrderPin = useCallback(
+    async (params: {
+      orderId: string;
+      lat: number;
+      lng: number;
+      saveToCustomerAddress?: boolean;
+    }): Promise<{ ok: boolean; order?: Order; error?: string }> => {
+      const res = await handleDriverOrderMutation(
+        `/api/delivery/orders/${encodeURIComponent(params.orderId)}/location-pin`,
+        {
+          lat: params.lat,
+          lng: params.lng,
+          saveToCustomerAddress: params.saveToCustomerAddress ?? true,
+        }
+      );
+      if (!res.ok) {
+        showToast(res.error);
+        return { ok: false, error: res.error };
+      }
+      showToast(`Exact gate pin saved for #${res.order.orderNumber}!`);
+      return { ok: true, order: res.order };
+    },
+    [handleDriverOrderMutation, showToast]
+  );
+
   const completeDeliveryOrder = useCallback(
     async (params: {
       orderId: string;
@@ -2851,6 +2882,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     startDeliveryOrder,
     unclaimDeliveryOrder,
     failDeliveryOrder,
+    updateDeliveryOrderPin,
     completeDeliveryOrder,
     updateOrderDeliveryDetails,
     initiateOrderRefund,

@@ -13,6 +13,7 @@ import {
   normalizeProductPricingAndStock,
   roundMoney,
 } from '../../src/utils/pricing.ts';
+import { sanitizeAndComputeOrderAddress } from '../../src/utils/location.ts';
 import type {
   AuditLogEntry,
   Banner,
@@ -1191,8 +1192,10 @@ export class TursoCatalogRepo {
     await ensureDatabaseReady(this.db);
     const now = new Date().toISOString();
     const id = address.id?.trim() || makeServerId('addr');
+    const settings = await this.getStoreSettings();
+    const sanitized = sanitizeAndComputeOrderAddress(address, settings);
     const clean: SavedAddress = {
-      ...address,
+      ...sanitized,
       id,
       userId,
       createdAt: now,
@@ -1203,13 +1206,15 @@ export class TursoCatalogRepo {
       stmts.push({ sql: `UPDATE addresses SET is_default = 0 WHERE user_id = ?`, args: [userId] });
     }
     stmts.push({
-      sql: `INSERT INTO addresses (id, user_id, label, full_name, phone, house_flat, street, area, city, pincode, landmark, instructions, is_default, created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      sql: `INSERT INTO addresses (id, user_id, label, full_name, phone, house_flat, street, area, city, pincode, landmark, instructions, is_default, lat, lng, distance_km, location_source, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
               label = excluded.label, full_name = excluded.full_name, phone = excluded.phone,
               house_flat = excluded.house_flat, street = excluded.street, area = excluded.area,
               city = excluded.city, pincode = excluded.pincode, landmark = excluded.landmark,
-              instructions = excluded.instructions, is_default = excluded.is_default, updated_at = excluded.updated_at
+              instructions = excluded.instructions, is_default = excluded.is_default,
+              lat = excluded.lat, lng = excluded.lng, distance_km = excluded.distance_km,
+              location_source = excluded.location_source, updated_at = excluded.updated_at
             WHERE addresses.user_id = excluded.user_id`,
       args: [
         clean.id,
@@ -1225,6 +1230,10 @@ export class TursoCatalogRepo {
         clean.landmark || null,
         clean.instructions || null,
         clean.isDefault ? 1 : 0,
+        clean.lat ?? null,
+        clean.lng ?? null,
+        clean.distanceKm ?? null,
+        clean.locationSource || null,
         clean.createdAt,
         clean.updatedAt,
       ],

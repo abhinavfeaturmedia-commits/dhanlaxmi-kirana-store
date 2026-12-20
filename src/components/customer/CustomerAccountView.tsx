@@ -35,10 +35,20 @@ import {
   validateIndianPhone,
   validateIndianPincode,
 } from '../../utils/pricing';
+import {
+  formatDistanceLabel,
+  getAddressCoords,
+  getAddressDistanceKm,
+  getLocationSourceBadge,
+  getStoreCoords,
+} from '../../utils/location';
+import type { LocationSource, SavedAddress } from '../../types/commerce';
 import { PWAInstallButton } from '../PWAControls';
 import { StoreLogo } from '../StoreLogo';
 import { UpiQrMatrix } from '../UpiQrMatrix';
 import { AppleSwitch } from '../ui/AppleSwitch';
+
+const LocationPinPicker = React.lazy(() => import('../maps/LocationPinPicker'));
 
 interface CustomerAccountViewProps {
   onTrackOrder: (orderId: string) => void;
@@ -186,7 +196,23 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     }
   };
   const [addrError, setAddrError] = useState<string | null>(null);
-  const [newAddr, setNewAddr] = useState({
+  const storeCoords = useMemo(() => getStoreCoords(storeSettings), [storeSettings]);
+  const [newAddr, setNewAddr] = useState<{
+    id?: string;
+    label: string;
+    fullName: string;
+    phone: string;
+    houseFlat: string;
+    street: string;
+    area: string;
+    city: string;
+    pincode: string;
+    landmark: string;
+    lat?: number;
+    lng?: number;
+    distanceKm?: number;
+    locationSource?: LocationSource;
+  }>({
     label: 'Home',
     fullName: user?.displayName || '',
     phone: '',
@@ -197,6 +223,40 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     pincode: '416012',
     landmark: '',
   });
+
+  const resetNewAddr = () =>
+    setNewAddr({
+      label: 'Home',
+      fullName: user?.displayName || '',
+      phone: '',
+      houseFlat: '',
+      street: '',
+      area: '',
+      city: 'Kolhapur',
+      pincode: '416012',
+      landmark: '',
+    });
+
+  const handleEditAddress = (addr: SavedAddress) => {
+    setAddrError(null);
+    setNewAddr({
+      id: addr.id,
+      label: addr.label || 'Home',
+      fullName: addr.fullName,
+      phone: addr.phone,
+      houseFlat: addr.houseFlat,
+      street: addr.street,
+      area: addr.area,
+      city: addr.city,
+      pincode: addr.pincode,
+      landmark: addr.landmark || '',
+      ...(addr.lat !== undefined ? { lat: addr.lat } : {}),
+      ...(addr.lng !== undefined ? { lng: addr.lng } : {}),
+      ...(addr.distanceKm !== undefined ? { distanceKm: addr.distanceKm } : {}),
+      ...(addr.locationSource ? { locationSource: addr.locationSource } : {}),
+    });
+    setShowAddAddress(true);
+  };
 
   const handleSaveAddress = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -211,17 +271,7 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     }
     await saveAddress(newAddr);
     setShowAddAddress(false);
-    setNewAddr({
-      label: 'Home',
-      fullName: user?.displayName || '',
-      phone: '',
-      houseFlat: '',
-      street: '',
-      area: '',
-      city: 'Kolhapur',
-      pincode: '416012',
-      landmark: '',
-    });
+    resetNewAddr();
   };
 
   const handleShareApp = async () => {
@@ -676,10 +726,47 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                   onSubmit={handleSaveAddress}
                   className="rounded-2xl border border-[#0C831F]/30 bg-[#F0F9F1]/40 p-4 space-y-3"
                 >
-                  {addrError && <p className="text-xs font-semibold text-red-600">{addrError}</p>}
+                  {addrError && <p role="alert" className="text-xs font-semibold text-red-600">{addrError}</p>}
+                  <React.Suspense
+                    fallback={
+                      <div className="rounded-2xl border border-[#DCE1EA] bg-white p-4 text-center text-xs text-neutral-500">
+                        Loading map pin picker...
+                      </div>
+                    }
+                  >
+                    <LocationPinPicker
+                      value={getAddressCoords(newAddr)}
+                      storeCoords={storeCoords}
+                      deliveryRadiusKm={storeSettings.deliveryRadiusKm}
+                      heightClassName="h-44 sm:h-52"
+                      onChange={(coords, source) => {
+                        const est = getAddressDistanceKm(
+                          { lat: coords.lat, lng: coords.lng },
+                          storeSettings
+                        );
+                        setNewAddr((a) => ({
+                          ...a,
+                          lat: coords.lat,
+                          lng: coords.lng,
+                          distanceKm: est ?? undefined,
+                          locationSource: source,
+                        }));
+                      }}
+                      onAddressDetected={(detected) => {
+                        setNewAddr((a) => ({
+                          ...a,
+                          street: a.street.trim() ? a.street : detected.street || a.street,
+                          area: a.area.trim() ? a.area : detected.area || a.area,
+                          city: detected.city || a.city || 'Kolhapur',
+                          pincode: a.pincode.trim() ? a.pincode : detected.pincode || a.pincode,
+                        }));
+                      }}
+                    />
+                  </React.Suspense>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
                     <input
                       type="text"
+                      aria-label="Address label"
                       placeholder="Label (Home / Office)"
                       value={newAddr.label}
                       onChange={(e) => setNewAddr((a) => ({ ...a, label: e.target.value }))}
@@ -688,6 +775,8 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                     <input
                       type="text"
                       required
+                      autoComplete="name"
+                      aria-label="Full Name"
                       placeholder="Full Name *"
                       value={newAddr.fullName}
                       onChange={(e) => setNewAddr((a) => ({ ...a, fullName: e.target.value }))}
@@ -696,9 +785,12 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                     <input
                       type="tel"
                       required
+                      inputMode="numeric"
+                      autoComplete="tel-national"
+                      aria-label="10-digit Mobile"
                       placeholder="10-digit Mobile *"
                       value={newAddr.phone}
-                      onChange={(e) => setNewAddr((a) => ({ ...a, phone: e.target.value }))}
+                      onChange={(e) => setNewAddr((a) => ({ ...a, phone: e.target.value.replace(/\D/g, '').slice(0, 10) }))}
                       className="rounded-xl border border-[#DCE1EA] bg-white px-3 py-2 font-mono-num"
                     />
                   </div>
@@ -706,6 +798,8 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                     <input
                       type="text"
                       required
+                      autoComplete="address-line1"
+                      aria-label="House or Flat"
                       placeholder="House / Flat *"
                       value={newAddr.houseFlat}
                       onChange={(e) => setNewAddr((a) => ({ ...a, houseFlat: e.target.value }))}
@@ -714,6 +808,8 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                     <input
                       type="text"
                       required
+                      autoComplete="address-line2"
+                      aria-label="Street or Lane"
                       placeholder="Street / Lane *"
                       value={newAddr.street}
                       onChange={(e) => setNewAddr((a) => ({ ...a, street: e.target.value }))}
@@ -724,6 +820,8 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                     <input
                       type="text"
                       required
+                      autoComplete="address-line3"
+                      aria-label="Area or Peth"
                       placeholder="Area / Peth *"
                       value={newAddr.area}
                       onChange={(e) => setNewAddr((a) => ({ ...a, area: e.target.value }))}
@@ -732,6 +830,8 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                     <input
                       type="text"
                       required
+                      autoComplete="address-level2"
+                      aria-label="City"
                       placeholder="City *"
                       value={newAddr.city}
                       onChange={(e) => setNewAddr((a) => ({ ...a, city: e.target.value }))}
@@ -741,10 +841,13 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                       type="text"
                       required
                       maxLength={6}
+                      inputMode="numeric"
+                      autoComplete="postal-code"
+                      aria-label="PIN Code"
                       placeholder="PIN Code *"
                       value={newAddr.pincode}
                       onChange={(e) =>
-                        setNewAddr((a) => ({ ...a, pincode: e.target.value.replace(/\D/g, '') }))
+                        setNewAddr((a) => ({ ...a, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))
                       }
                       className="rounded-xl border border-[#DCE1EA] bg-white px-3 py-2 font-mono-num"
                     />
@@ -752,7 +855,10 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
-                      onClick={() => setShowAddAddress(false)}
+                      onClick={() => {
+                        setShowAddAddress(false);
+                        resetNewAddr();
+                      }}
                       className="rounded-xl border border-[#DCE1EA] bg-white px-4 py-1.5 text-xs font-bold cursor-pointer"
                     >
                       Cancel
@@ -761,38 +867,61 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                       type="submit"
                       className="blinkit-btn-primary rounded-xl px-4 py-1.5 text-xs font-extrabold cursor-pointer"
                     >
-                      Save Address
+                      {newAddr.id ? 'Update Address' : 'Save Address'}
                     </button>
                   </div>
                 </form>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {savedAddresses.map((addr) => (
-                  <div
-                    key={addr.id}
-                    className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] p-3.5 flex items-start justify-between gap-2"
-                  >
-                    <div className="text-xs space-y-1">
-                      <p className="font-extrabold text-neutral-950 flex items-center gap-1">
-                        <MapPin className="w-3.5 h-3.5 text-[#0C831F]" />
-                        {addr.label || 'Home'} · {addr.fullName}
-                      </p>
-                      <p className="text-neutral-600 leading-relaxed">
-                        {addr.houseFlat}, {addr.street}, {addr.area}, {addr.city} - {addr.pincode}
-                      </p>
-                      <p className="text-neutral-500 font-mono-num">+91 {addr.phone}</p>
-                    </div>
-                    <button
-                      type="button"
-                      aria-label={`Delete address ${addr.label}`}
-                      onClick={() => void deleteAddress(addr.id)}
-                      className="p-1.5 text-neutral-400 hover:text-red-600 cursor-pointer"
+                {savedAddresses.map((addr) => {
+                  const hasPin = Boolean(getAddressCoords(addr));
+                  const distKm = getAddressDistanceKm(addr, storeSettings);
+                  return (
+                    <div
+                      key={addr.id}
+                      className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] p-3.5 flex items-start justify-between gap-2"
                     >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))}
+                      <div className="text-xs space-y-1 min-w-0">
+                        <p className="font-extrabold text-neutral-950 flex items-center gap-1 flex-wrap">
+                          <MapPin className="w-3.5 h-3.5 text-[#0C831F] shrink-0" />
+                          <span>{addr.label || 'Home'} · {addr.fullName}</span>
+                        </p>
+                        <p className="text-neutral-600 leading-relaxed">
+                          {addr.houseFlat}, {addr.street}, {addr.area}, {addr.city} - {addr.pincode}
+                        </p>
+                        <p className="text-neutral-500 font-mono-num">+91 {addr.phone}</p>
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          {hasPin ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F0F9F1] border border-[#0C831F]/25 px-2 py-0.5 text-[10px] font-bold text-[#0C831F]">
+                              {distKm !== null ? `~${formatDistanceLabel(distKm)} · ` : ''}
+                              {getLocationSourceBadge(addr.locationSource)}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-[10px] font-bold text-amber-800">
+                              No map pin yet
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleEditAddress(addr)}
+                            className="text-[10.5px] font-extrabold text-[#0C831F] hover:underline cursor-pointer"
+                          >
+                            {hasPin ? 'Edit pin' : 'Add pin'}
+                          </button>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        aria-label={`Delete address ${addr.label}`}
+                        onClick={() => void deleteAddress(addr.id)}
+                        className="p-1.5 text-neutral-400 hover:text-red-600 cursor-pointer shrink-0"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             </section>
           )}

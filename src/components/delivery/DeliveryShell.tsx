@@ -7,7 +7,9 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Crosshair,
   ExternalLink,
+  Loader2,
   LogOut,
   MapPin,
   PackageCheck,
@@ -32,6 +34,14 @@ import {
   type DriverOrderView,
 } from '../../utils/deliveryAuth';
 import { formatINR } from '../../utils/pricing';
+import {
+  buildGoogleMapsDirectionsUrl,
+  formatDistanceLabel,
+  getAddressCoords,
+  getAddressDistanceKm,
+  getLocationSourceBadge,
+  getStoreCoords,
+} from '../../utils/location';
 import { StoreLogo } from '../StoreLogo';
 import { CodPaymentModal } from './CodPaymentModal';
 import { DeliveryLoginForm } from './DeliveryLoginForm';
@@ -52,6 +62,7 @@ export const DeliveryShell: React.FC<DeliveryShellProps> = ({ onSwitchToStorefro
     startDeliveryOrder,
     unclaimDeliveryOrder,
     failDeliveryOrder,
+    updateDeliveryOrderPin,
     completeDeliveryOrder,
     toastMessage,
   } = useStore();
@@ -104,6 +115,57 @@ export const DeliveryShell: React.FC<DeliveryShellProps> = ({ onSwitchToStorefro
     submitting?: boolean;
   } | null>(null);
   const [completingPrepaidId, setCompletingPrepaidId] = useState<string | null>(null);
+  const [savingGatePinId, setSavingGatePinId] = useState<string | null>(null);
+  const [gatePinFeedback, setGatePinFeedback] = useState<{ orderId: string; message: string; isError?: boolean } | null>(null);
+
+  const handleSaveGatePin = (order: DriverOrderView) => {
+    if (savingGatePinId) return;
+    setGatePinFeedback(null);
+    if (typeof navigator === 'undefined' || !navigator.geolocation) {
+      setGatePinFeedback({
+        orderId: order.id,
+        message: 'GPS is not available on this phone browser.',
+        isError: true,
+      });
+      return;
+    }
+    setSavingGatePinId(order.id);
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        const result = await updateDeliveryOrderPin({
+          orderId: order.id,
+          lat: pos.coords.latitude,
+          lng: pos.coords.longitude,
+          saveToCustomerAddress: true,
+        });
+        setSavingGatePinId(null);
+        if (result.ok) {
+          setGatePinFeedback({
+            orderId: order.id,
+            message: 'Exact gate pin saved for future deliveries!',
+          });
+        } else {
+          setGatePinFeedback({
+            orderId: order.id,
+            message: result.error || 'Could not save gate pin.',
+            isError: true,
+          });
+        }
+      },
+      (err) => {
+        setSavingGatePinId(null);
+        setGatePinFeedback({
+          orderId: order.id,
+          message:
+            err.code === err.PERMISSION_DENIED
+              ? 'Allow location access to save the exact gate pin.'
+              : 'Could not read GPS right now. Step outside and retry.',
+          isError: true,
+        });
+      },
+      { enableHighAccuracy: true, timeout: 10000, maximumAge: 10000 }
+    );
+  };
 
   const activeTabId = useId();
   const pickupTabId = useId();
@@ -315,9 +377,10 @@ export const DeliveryShell: React.FC<DeliveryShellProps> = ({ onSwitchToStorefro
     ]
       .filter(Boolean)
       .join(', ');
-    const mapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-      `${fullAddress}${order.deliveryAddress.landmark ? `, ${order.deliveryAddress.landmark}` : ''}`
-    )}`;
+    const storeCoords = getStoreCoords(storeSettings);
+    const hasExactPin = Boolean(getAddressCoords(order.deliveryAddress));
+    const distanceKm = getAddressDistanceKm(order.deliveryAddress, storeSettings);
+    const mapsUrl = buildGoogleMapsDirectionsUrl(order.deliveryAddress, storeCoords);
 
     const canClaim = rawOrder ? canDriverClaimOrder(rawOrder, deliveryDriverSession.driverId) : false;
     const canStart = rawOrder ? canDriverStartDelivery(rawOrder, deliveryDriverSession.driverId) : false;
@@ -421,11 +484,66 @@ export const DeliveryShell: React.FC<DeliveryShellProps> = ({ onSwitchToStorefro
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[#F4F6FB] border border-[#DCE1EA] px-3 py-2 text-xs font-bold text-neutral-800 hover:bg-neutral-100"
                 >
                   <MapPin className="w-3.5 h-3.5 text-[#0C831F]" />
-                  <span>Maps</span>
+                  <span>{hasExactPin ? 'Route' : 'Maps'}</span>
                   <ExternalLink className="w-3 h-3 text-neutral-400" />
                 </a>
               </div>
             </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                {distanceKm !== null && (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[#EFF6FF] border border-blue-200 px-2.5 py-0.5 font-extrabold text-[#1D4ED8]">
+                    ~{formatDistanceLabel(distanceKm)} from store
+                  </span>
+                )}
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-bold border ${
+                    order.deliveryAddress.locationSource === 'driver_verified'
+                      ? 'bg-[#F0F9F1] border-[#0C831F]/30 text-[#0C831F]'
+                      : hasExactPin
+                        ? 'bg-[#F0F9F1] border-[#0C831F]/20 text-[#0A6B19]'
+                        : 'bg-amber-50 border-amber-200 text-amber-800'
+                  }`}
+                >
+                  <MapPin className="w-3 h-3" />
+                  {hasExactPin ? getLocationSourceBadge(order.deliveryAddress.locationSource) : 'Text address only'}
+                </span>
+              </div>
+
+              {order.assignedDriverId === deliveryDriverSession.driverId && (
+                <button
+                  type="button"
+                  disabled={savingGatePinId === order.id}
+                  onClick={() => handleSaveGatePin(order)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#0C831F]/30 bg-white px-2.5 py-1 text-[11px] font-extrabold text-[#0C831F] hover:bg-[#F0F9F1] cursor-pointer disabled:opacity-60"
+                >
+                  {savingGatePinId === order.id ? (
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                  ) : (
+                    <Crosshair className="w-3 h-3" />
+                  )}
+                  <span>
+                    {savingGatePinId === order.id
+                      ? 'Saving...'
+                      : order.deliveryAddress.locationSource === 'driver_verified'
+                        ? 'Update Gate Pin'
+                        : 'Save Gate Pin'}
+                  </span>
+                </button>
+              )}
+            </div>
+            {gatePinFeedback?.orderId === order.id && (
+              <p
+                role="status"
+                aria-live="polite"
+                className={`text-[11px] font-semibold ${
+                  gatePinFeedback.isError ? 'text-red-700' : 'text-[#0C831F]'
+                }`}
+              >
+                {gatePinFeedback.message}
+              </p>
+            )}
 
             <p className="text-xs text-neutral-700 leading-relaxed">
               {fullAddress}

@@ -249,6 +249,14 @@ export function rowToAddress(r: Row): SavedAddress {
     ...(r.landmark ? { landmark: String(r.landmark) } : {}),
     ...(r.instructions ? { instructions: String(r.instructions) } : {}),
     isDefault: Boolean(Number(r.is_default ?? 0)),
+    ...(r.lat !== null && r.lat !== undefined && Number.isFinite(Number(r.lat)) ? { lat: Number(r.lat) } : {}),
+    ...(r.lng !== null && r.lng !== undefined && Number.isFinite(Number(r.lng)) ? { lng: Number(r.lng) } : {}),
+    ...(r.distance_km !== null && r.distance_km !== undefined && Number.isFinite(Number(r.distance_km))
+      ? { distanceKm: Number(r.distance_km) }
+      : {}),
+    ...(r.location_source === 'gps' || r.location_source === 'map_pin' || r.location_source === 'driver_verified'
+      ? { locationSource: r.location_source }
+      : {}),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };
