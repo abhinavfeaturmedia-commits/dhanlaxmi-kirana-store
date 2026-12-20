@@ -21,7 +21,7 @@ export const GoogleLoginDialog: React.FC<GoogleLoginDialogProps> = ({
   title = 'Sign in with Google',
   subtitle = 'One click to place orders, save delivery addresses, and track deliveries.',
 }) => {
-  const { signInWithGoogle, storeSettings } = useStore();
+  const { signInWithGoogle, authError, clearAuthError, storeSettings } = useStore();
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -74,13 +74,12 @@ export const GoogleLoginDialog: React.FC<GoogleLoginDialogProps> = ({
   const handleGoogleLogin = async () => {
     if (submitting) return;
     setError(null);
+    clearAuthError();
     setSubmitting(true);
     try {
       const ok = await signInWithGoogle();
       if (ok) {
         onClose();
-      } else {
-        setError('Google sign-in was cancelled or could not finish. Please try again.');
       }
     } catch (err) {
       setError(
@@ -129,13 +128,13 @@ export const GoogleLoginDialog: React.FC<GoogleLoginDialogProps> = ({
             </span>
           </div>
 
-          {error && (
+          {(authError || error) && (
             <p
               role="status"
               aria-live="polite"
               className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"
             >
-              {error}
+              {authError || error}
             </p>
           )}
 

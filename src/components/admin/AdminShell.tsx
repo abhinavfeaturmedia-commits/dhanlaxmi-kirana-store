@@ -74,6 +74,9 @@ export const AdminShell: React.FC<AdminShellProps> = ({
   const {
     user,
     authReady,
+    authError,
+    clearAuthError,
+    staffRoleChecking,
     storeSettings,
     activeStaffRole,
     isVerifiedOwner,
@@ -85,6 +88,7 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     products,
     toastMessage,
   } = useStore();
+  const [signingIn, setSigningIn] = useState(false);
 
   const [section, setSectionState] = useState<AdminSection>(() => {
     if (typeof window === 'undefined') return 'overview';
@@ -235,12 +239,12 @@ export const AdminShell: React.FC<AdminShellProps> = ({
     };
   }, [closeDrawer, isAdminAuthorized]);
 
-  if (!authReady) {
+  if (!authReady || (Boolean(user) && !activeStaffRole && staffRoleChecking)) {
     return (
       <div className="min-h-dvh bg-[#F4F6FB] flex items-center justify-center p-4">
         <div className="flex items-center gap-2.5 text-sm font-bold text-neutral-600">
           <Loader2 className="w-4 h-4 animate-spin text-[#0C831F]" />
-          <span>Checking staff access...</span>
+          <span>{user ? 'Verifying staff access...' : 'Checking staff access...'}</span>
         </div>
       </div>
     );
@@ -311,6 +315,16 @@ export const AdminShell: React.FC<AdminShellProps> = ({
               </p>
             </div>
 
+            {authError && (
+              <div
+                role="alert"
+                className="rounded-2xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 text-left leading-relaxed space-y-1"
+              >
+                <p className="font-extrabold">Sign-in could not finish</p>
+                <p>{authError}</p>
+              </div>
+            )}
+
             {user && (
               <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                 Signed in as <strong>{user.email}</strong>, which does not have store admin access. Switch to your registered staff Google account below.
@@ -320,18 +334,63 @@ export const AdminShell: React.FC<AdminShellProps> = ({
             <div className="space-y-2.5 pt-1">
               <button
                 type="button"
-                onClick={async () => {
-                  if (user) await signOutUser();
-                  await signInWithGoogle();
+                disabled={signingIn}
+                onClick={() => {
+                  // Do NOT await signOut before popup — mobile Chrome blocks popups without a fresh tap gesture.
+                  clearAuthError();
+                  setSigningIn(true);
+                  void signInWithGoogle().finally(() => setSigningIn(false));
                 }}
-                className="blinkit-btn-primary w-full min-h-[46px] rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer"
+                className="blinkit-btn-primary w-full min-h-[46px] rounded-xl text-sm font-extrabold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
               >
-                <LogIn className="w-4 h-4" />
-                <span>{user ? 'Switch Staff Google Account' : 'Sign In with Google'}</span>
+                {signingIn ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <LogIn className="w-4 h-4" />
+                )}
+                <span>
+                  {signingIn
+                    ? 'Opening Google...'
+                    : user
+                      ? 'Switch Staff Google Account'
+                      : 'Sign In with Google'}
+                </span>
               </button>
+
+              <button
+                type="button"
+                disabled={signingIn}
+                onClick={() => {
+                  clearAuthError();
+                  setSigningIn(true);
+                  void signInWithGoogle({ preferRedirect: true }).finally(() => setSigningIn(false));
+                }}
+                className="w-full min-h-[40px] rounded-xl border border-[#DCE1EA] bg-white text-xs font-bold text-neutral-700 hover:bg-neutral-50 cursor-pointer disabled:opacity-60"
+              >
+                Popup not working? Try Redirect Sign-In
+              </button>
+
+              {user && (
+                <button
+                  type="button"
+                  onClick={() => void signOutUser()}
+                  className="text-xs font-bold text-neutral-500 hover:text-neutral-800 hover:underline cursor-pointer pt-1"
+                >
+                  Sign out of {user.email}
+                </button>
+              )}
             </div>
           </div>
         </main>
+
+        {toastMessage && (
+          <div
+            role="status"
+            className="fixed bottom-5 right-4 left-4 sm:left-auto z-50 rounded-2xl apple-glass-dark text-white px-4 py-2.5 text-xs font-semibold shadow-2xl border border-white/10 max-w-sm mx-auto sm:mx-0 animate-toast-in"
+          >
+            {toastMessage}
+          </div>
+        )}
       </div>
     );
   }

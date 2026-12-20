@@ -7,7 +7,14 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import {
+  getRedirectResult,
+  onAuthStateChanged,
+  signInWithPopup,
+  signInWithRedirect,
+  signOut,
+  type User,
+} from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import {
   SEED_BANNERS,
@@ -46,6 +53,7 @@ import type {
   DeliveryZone,
   InventoryMovement,
   InventoryMovementType,
+  LocationSource,
   Order,
   OrderStatus,
   PaginatedResponse,
@@ -74,6 +82,7 @@ const STORAGE_KEYS = {
   addresses: 'dhanlaxmi_kirana_addresses_v1',
   recentSearches: 'dhanlaxmi_kirana_recent_searches_v1',
   selectedPincode: 'dhanlaxmi_kirana_pincode_v1',
+  selectedLocation: 'dhanlaxmi_kirana_location_v1',
   orders: 'dhanlaxmi_kirana_orders_v1',
   wishlist: 'dhanlaxmi_kirana_wishlist_v1',
   notifyOutOfStock: 'dhanlaxmi_kirana_notify_v1',
@@ -186,17 +195,32 @@ export interface PaymentGatewayHealth {
   storeUpiId: string;
 }
 
+export interface SelectedLocationPin {
+  lat: number;
+  lng: number;
+  distanceKm?: number;
+  locationSource?: LocationSource;
+  label?: string;
+  street?: string;
+  area?: string;
+  city?: string;
+  pincode?: string;
+}
+
 interface StoreContextValue {
   // Auth & Firebase
   user: User | null;
   authReady: boolean;
+  authError: string | null;
+  clearAuthError: () => void;
+  staffRoleChecking: boolean;
   firebaseSynced: boolean;
   paymentHealth: PaymentGatewayHealth;
   activeStaffRole: StaffRole | null;
   isVerifiedOwner: boolean;
   driverToken: string | null;
   setPreviewStaffRole: (role: StaffRole) => void;
-  signInWithGoogle: () => Promise<boolean>;
+  signInWithGoogle: (options?: { preferRedirect?: boolean }) => Promise<boolean>;
   signOutUser: () => Promise<void>;
 
   // Storefront data
@@ -268,6 +292,7 @@ interface StoreContextValue {
   cart: CartItem[];
   cartCouponCode: string;
   selectedPincode: string;
+  selectedLocation: SelectedLocationPin | null;
   savedAddresses: SavedAddress[];
   recentSearches: string[];
   wishlistIds: string[];
@@ -279,6 +304,12 @@ interface StoreContextValue {
   deliveryDriverSession: DeliveryDriverSession | null;
   cartSummary: CartCalculationResult;
   setSelectedPincode: (pincode: string) => void;
+  setSelectedLocation: (
+    location:
+      | SelectedLocationPin
+      | null
+      | ((prev: SelectedLocationPin | null) => SelectedLocationPin | null)
+  ) => void;
   setCartCouponCode: (code: string) => void;
   addToCart: (productId: string, variantId?: string, qty?: number) => void;
   updateCartQty: (productId: string, variantId: string, qty: number) => void;
@@ -387,9 +418,47 @@ interface StoreContextValue {
 
 const StoreContext = createContext<StoreContextValue | null>(null);
 
+function formatFirebaseAuthError(err: unknown): string {
+  const code =
+    typeof err === 'object' && err && 'code' in err ? String((err as { code?: unknown }).code) : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : 'this domain';
+
+  if (code === 'auth/unauthorized-domain') {
+    return `Domain "${host}" is not allowed in Firebase Authentication (${code}). Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code === 'auth/popup-blocked') {
+    return `Google sign-in popup was blocked by your browser (${code}). Tap "Try Redirect Sign-In" below or allow popups for this site.`;
+  }
+  if (code === 'auth/popup-closed-by-user') {
+    return `Google sign-in window closed before finishing (${code}). Try again or tap "Try Redirect Sign-In" below.`;
+  }
+  if (code === 'auth/cancelled-popup-request') {
+    return `Previous sign-in window was cancelled (${code}). Please tap Sign In with Google once more.`;
+  }
+  if (code === 'auth/operation-not-allowed') {
+    return `Google Sign-In is turned off in Firebase Console (${code}). Enable Google under Authentication → Sign-in method.`;
+  }
+  if (code === 'auth/network-request-failed') {
+    return `Network error while contacting Google (${code}). Check your internet connection and retry.`;
+  }
+  if (code === 'auth/web-storage-unsupported') {
+    return `Your browser blocked login storage (${code}). Open this page in regular Chrome (not Incognito) with cookies allowed.`;
+  }
+  if (code === 'auth/invalid-api-key' || code === 'auth/api-key-not-valid.-please-pass-a-valid-api-key.') {
+    return `Firebase API key error (${code}). Check firebase-applet-config.json or API key restrictions in Google Cloud.`;
+  }
+  if (code) {
+    return `Google sign-in failed (${code}). Please try again or use Redirect Sign-In.`;
+  }
+  const msg = err instanceof Error && err.message ? err.message : 'Unable to complete Google sign-in.';
+  return msg;
+}
+
 export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [staffRoleChecking, setStaffRoleChecking] = useState(false);
   const [firebaseSynced, setFirebaseSynced] = useState(false);
   const [previewStaffRole, setPreviewStaffRole] = useState<StaffRole>('owner');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
@@ -432,6 +501,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [selectedPincode, setSelectedPincodeState] = useState<string>(() => {
     const stored = readStorage<string>(STORAGE_KEYS.selectedPincode, '416012');
     return stored === '560038' ? '416012' : stored;
+  });
+  const [selectedLocation, setSelectedLocationState] = useState<SelectedLocationPin | null>(() => {
+    const stored = readStorage<SelectedLocationPin | null>(STORAGE_KEYS.selectedLocation, null);
+    if (
+      stored &&
+      typeof stored.lat === 'number' &&
+      typeof stored.lng === 'number' &&
+      Number.isFinite(stored.lat) &&
+      Number.isFinite(stored.lng)
+    ) {
+      return stored;
+    }
+    return null;
   });
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() =>
     sanitizeStoredAddresses(readStorage<SavedAddress[]>(STORAGE_KEYS.addresses, []))
@@ -494,6 +576,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => writeStorage(STORAGE_KEYS.cart, cart), [cart]);
   useEffect(() => writeStorage(STORAGE_KEYS.coupon, cartCouponCode), [cartCouponCode]);
   useEffect(() => writeStorage(STORAGE_KEYS.selectedPincode, selectedPincode), [selectedPincode]);
+  useEffect(() => writeStorage(STORAGE_KEYS.selectedLocation, selectedLocation), [selectedLocation]);
+  useEffect(() => {
+    const pin = selectedLocation?.pincode?.trim();
+    if (pin && /^[1-9][0-9]{5}$/.test(pin)) {
+      setSelectedPincodeState(pin);
+    }
+  }, [selectedLocation?.pincode]);
   useEffect(() => writeStorage(STORAGE_KEYS.addresses, savedAddresses), [savedAddresses]);
   useEffect(() => writeStorage(STORAGE_KEYS.recentSearches, recentSearches), [recentSearches]);
   useEffect(
@@ -552,14 +641,37 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       });
   }, []);
 
-  // Listen for Firebase Auth state
+  // Listen for Firebase Auth state and complete any pending mobile redirect sign-in
   useEffect(() => {
+    let active = true;
+    void getRedirectResult(auth)
+      .then((res) => {
+        if (!active || !res?.user) return;
+        setAuthError(null);
+        setUser(res.user);
+        setAuthReady(true);
+        showToast(`Signed in as ${res.user.displayName || res.user.email}`);
+      })
+      .catch((err) => {
+        if (!active) return;
+        console.error('Google redirect sign-in failed:', err);
+        const msg = formatFirebaseAuthError(err);
+        setAuthError(msg);
+        showToast(msg);
+      });
+
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
+      if (!active) return;
       setUser(firebaseUser);
       setAuthReady(true);
     });
-    return unsubscribe;
-  }, []);
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, [showToast]);
+
+  const clearAuthError = useCallback(() => setAuthError(null), []);
 
   const buildAuthHeaders = useCallback(async (): Promise<Record<string, string>> => {
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
@@ -855,8 +967,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
 
   // Resolve non-owner Google staff/driver role directly from Worker SQL (no Firestore read)
   useEffect(() => {
-    if (!authReady || !user || !user.emailVerified || isVerifiedOwner) return;
+    if (!authReady || !user || !user.emailVerified || isVerifiedOwner) {
+      setStaffRoleChecking(false);
+      return;
+    }
     let active = true;
+    setStaffRoleChecking(true);
     void user
       .getIdToken()
       .then((token) =>
@@ -873,7 +989,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           return exists ? prev.map((s) => (s.id === member.id ? member : s)) : [...prev, member];
         });
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        if (active) setStaffRoleChecking(false);
+      });
     return () => {
       active = false;
     };
@@ -1031,22 +1150,59 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [canWriteCloudAsStaff, buildAuthHeaders]
   );
 
-  const signInWithGoogle = useCallback(async (): Promise<boolean> => {
-    try {
-      const res = await signInWithPopup(auth, googleProvider);
-      if (res.user) {
-        showToast(`Signed in as ${res.user.displayName || res.user.email}`);
-        return true;
+  const signInWithGoogle = useCallback(
+    async (options?: { preferRedirect?: boolean }): Promise<boolean> => {
+      setAuthError(null);
+      if (options?.preferRedirect) {
+        try {
+          await signInWithRedirect(auth, googleProvider);
+          return true;
+        } catch (redirectErr) {
+          console.error('Google redirect sign-in start failed:', redirectErr);
+          const msg = formatFirebaseAuthError(redirectErr);
+          setAuthError(msg);
+          showToast(msg);
+          return false;
+        }
       }
-      return false;
-    } catch (err) {
-      console.error('Google Sign-In failed:', err);
-      showToast('Sign-in was cancelled or blocked by popup settings.');
-      return false;
-    }
-  }, [showToast]);
+      try {
+        const res = await signInWithPopup(auth, googleProvider);
+        if (res.user) {
+          setUser(res.user);
+          setAuthReady(true);
+          setAuthError(null);
+          showToast(`Signed in as ${res.user.displayName || res.user.email}`);
+          return true;
+        }
+        setAuthError('Google sign-in finished without returning an account. Please retry.');
+        return false;
+      } catch (err) {
+        const code =
+          typeof err === 'object' && err && 'code' in err ? String((err as { code?: unknown }).code) : '';
+        if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+          try {
+            await signInWithRedirect(auth, googleProvider);
+            return true;
+          } catch (redirectErr) {
+            console.error('Google redirect fallback failed:', redirectErr);
+            const fallbackMsg = formatFirebaseAuthError(redirectErr);
+            setAuthError(fallbackMsg);
+            showToast(fallbackMsg);
+            return false;
+          }
+        }
+        console.error('Google Sign-In failed:', err);
+        const msg = formatFirebaseAuthError(err);
+        setAuthError(msg);
+        showToast(msg);
+        return false;
+      }
+    },
+    [showToast]
+  );
 
   const signOutUser = useCallback(async () => {
+    setAuthError(null);
     await signOut(auth);
     setOrders((prev) => prev.filter((o) => !SEED_ORDER_IDS.has(o.id)));
     setPayments([]);
@@ -1196,6 +1352,20 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const setSelectedPincode = useCallback((pincode: string) => {
     setSelectedPincodeState(pincode.trim());
   }, []);
+
+  const setSelectedLocation = useCallback(
+    (
+      updater:
+        | SelectedLocationPin
+        | null
+        | ((prev: SelectedLocationPin | null) => SelectedLocationPin | null)
+    ) => {
+      setSelectedLocationState((prev) =>
+        typeof updater === 'function' ? updater(prev) : updater
+      );
+    },
+    []
+  );
 
   const addRecentSearch = useCallback((term: string) => {
     const clean = term.trim();
@@ -2799,6 +2969,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const value: StoreContextValue = {
     user,
     authReady,
+    authError,
+    clearAuthError,
+    staffRoleChecking,
     firebaseSynced,
     paymentHealth,
     activeStaffRole,
@@ -2836,6 +3009,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     cart,
     cartCouponCode,
     selectedPincode,
+    selectedLocation,
     savedAddresses,
     recentSearches,
     wishlistIds,
@@ -2847,6 +3021,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     deliveryDriverSession,
     cartSummary,
     setSelectedPincode,
+    setSelectedLocation,
     setCartCouponCode,
     addToCart,
     updateCartQty,

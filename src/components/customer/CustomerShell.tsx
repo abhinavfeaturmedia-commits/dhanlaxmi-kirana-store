@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Grid2x2,
   Home,
+  Loader2,
   MapPin,
   MessageCircle,
   Mic,
@@ -16,6 +17,11 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatINR } from '../../utils/pricing';
+import {
+  formatDistanceLabel,
+  getAddressDistanceKm,
+  getStoreCoords,
+} from '../../utils/location';
 import { HomeView } from './HomeView';
 import { CategoryView } from './CategoryView';
 import { SearchView } from './SearchView';
@@ -29,7 +35,9 @@ import { GoogleLoginDialog } from './GoogleLoginDialog';
 import { OfflineIndicator, PWAInstallButton } from '../PWAControls';
 import { ProductVisual } from '../ProductVisual';
 import { StoreLogo } from '../StoreLogo';
-import type { Product } from '../../types/commerce';
+import type { LocationSource, Product } from '../../types/commerce';
+
+const LocationPinPicker = React.lazy(() => import('../maps/LocationPinPicker'));
 
 export type CustomerTab =
   | 'home'
@@ -78,6 +86,8 @@ export const CustomerShell: React.FC = () => {
     storeSettings,
     deliveryZones,
     selectedPincode,
+    selectedLocation,
+    setSelectedLocation,
     setSelectedPincode,
     cartSummary,
     categories,
@@ -197,11 +207,36 @@ export const CustomerShell: React.FC = () => {
     return () => observer.disconnect();
   }, [tab]);
 
-  const activeZone =
-    deliveryZones.find((z) => z.pincode === selectedPincode && z.active) || deliveryZones[0];
   const isLoggedIn = Boolean(user);
-  const matchedSavedAddr = savedAddresses.find((a) => a.pincode === selectedPincode);
-  const deliveryLocationLabel = matchedSavedAddr?.label?.toUpperCase() || 'DELIVER TO';
+  const storeCoords = getStoreCoords(storeSettings);
+  const pinnedDistanceKm = selectedLocation
+    ? getAddressDistanceKm(
+        { lat: selectedLocation.lat, lng: selectedLocation.lng, distanceKm: selectedLocation.distanceKm },
+        storeSettings
+      )
+    : null;
+  const matchedSavedAddr = savedAddresses.find(
+    (a) =>
+      (selectedLocation &&
+        a.lat !== undefined &&
+        a.lng !== undefined &&
+        Math.abs(a.lat - selectedLocation.lat) < 0.0005 &&
+        Math.abs(a.lng - selectedLocation.lng) < 0.0005) ||
+      a.pincode === selectedPincode
+  );
+  const deliveryLocationLabel = selectedLocation
+    ? (selectedLocation.label || matchedSavedAddr?.label || 'PINNED').toUpperCase()
+    : matchedSavedAddr?.label?.toUpperCase() || 'DELIVER TO';
+  const deliveryLocationSummary = selectedLocation
+    ? [
+        selectedLocation.area || selectedLocation.street || `${selectedLocation.lat.toFixed(4)}, ${selectedLocation.lng.toFixed(4)}`,
+        pinnedDistanceKm !== null ? `~${formatDistanceLabel(pinnedDistanceKm)}` : '',
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : matchedSavedAddr
+      ? `${matchedSavedAddr.area} (${matchedSavedAddr.pincode})`
+      : 'Tap to pin your exact location on map';
 
   const handleOpenCategory = (catId: string) => {
     setSelectedCategoryIdState(catId);
@@ -295,7 +330,7 @@ export const CustomerShell: React.FC = () => {
                   <MapPin className="w-3.5 h-3.5 text-[#0C831F] shrink-0" />
                   <span className="font-extrabold">{deliveryLocationLabel}</span>
                   <span className="text-neutral-700 truncate">
-                    - {activeZone ? `${activeZone.areaName} (${activeZone.pincode})` : selectedPincode}
+                    - {deliveryLocationSummary}
                   </span>
                   <ChevronDown
                     className={`w-3.5 h-3.5 text-neutral-800 shrink-0 transition-transform duration-200 ${
@@ -339,36 +374,110 @@ export const CustomerShell: React.FC = () => {
             </div>
           </div>
 
-          {/* Expandable Kolhapur Zone / Peth Selector */}
+          {/* Expandable Map Pin Location Picker */}
           {showLocationPicker && (
-            <div className="max-w-7xl mx-auto px-3.5 sm:px-6 pb-3 pt-2 border-t border-black/[0.07] animate-popover-in">
-              <p className="text-[11px] font-extrabold text-neutral-800 mb-2">
-                Choose your Kolhapur delivery area (Same-day 3h+ notice · 7-day booking):
-              </p>
-              <div className="flex flex-wrap gap-2">
-                {deliveryZones
-                  .filter((z) => z.active)
-                  .map((zone) => {
-                    const active = selectedPincode === zone.pincode;
-                    return (
+            <div className="max-w-7xl mx-auto px-3.5 sm:px-6 pb-3.5 pt-2.5 border-t border-black/[0.07] space-y-2.5 animate-popover-in">
+              <React.Suspense
+                fallback={
+                  <div className="rounded-2xl border border-black/[0.08] bg-white/90 p-5 flex items-center justify-center gap-2 text-xs font-semibold text-neutral-600 h-48">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#0C831F]" />
+                    <span>Loading free OpenStreetMap pin picker...</span>
+                  </div>
+                }
+              >
+                <LocationPinPicker
+                  value={
+                    selectedLocation
+                      ? { lat: selectedLocation.lat, lng: selectedLocation.lng }
+                      : null
+                  }
+                  storeCoords={storeCoords}
+                  deliveryRadiusKm={storeSettings.deliveryRadiusKm}
+                  heightClassName="h-48 sm:h-56"
+                  title="Drop Your Delivery Pin"
+                  subtitle="Tap Use My Location or slide the green pin straight onto your gate."
+                  gpsButtonLabel="Use My Location"
+                  ariaLabel="Choose your delivery location pin on map"
+                  onChange={(coords, source: LocationSource) => {
+                    const est = getAddressDistanceKm(
+                      { lat: coords.lat, lng: coords.lng },
+                      storeSettings
+                    );
+                    setSelectedLocation((prev) => ({
+                      ...(prev || {}),
+                      lat: coords.lat,
+                      lng: coords.lng,
+                      distanceKm: est ?? undefined,
+                      locationSource: source,
+                      label: 'PINNED',
+                    }));
+                  }}
+                  onAddressDetected={(detected) => {
+                    const serviceablePin =
+                      detected.pincode &&
+                      deliveryZones.some((z) => z.pincode === detected.pincode && z.active)
+                        ? detected.pincode
+                        : undefined;
+                    setSelectedLocation((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            street: detected.street || prev.street,
+                            area: detected.area || prev.area,
+                            city: detected.city || prev.city,
+                            ...(serviceablePin ? { pincode: serviceablePin } : {}),
+                          }
+                        : prev
+                    );
+                  }}
+                />
+              </React.Suspense>
+
+              {savedAddresses.length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-[11px] font-extrabold text-neutral-800">Saved Addresses</p>
+                  <div className="flex flex-wrap gap-2">
+                    {savedAddresses.map((addr) => (
                       <button
-                        key={zone.id}
+                        key={addr.id}
                         type="button"
                         onClick={() => {
-                          setSelectedPincode(zone.pincode);
+                          setSelectedPincode(addr.pincode);
+                          if (addr.lat !== undefined && addr.lng !== undefined) {
+                            setSelectedLocation({
+                              lat: addr.lat,
+                              lng: addr.lng,
+                              distanceKm: addr.distanceKm,
+                              locationSource: addr.locationSource,
+                              label: addr.label || 'Home',
+                              street: addr.street,
+                              area: addr.area,
+                              city: addr.city,
+                              pincode: addr.pincode,
+                            });
+                          } else {
+                            setSelectedLocation(null);
+                          }
                           setShowLocationPicker(false);
-                          showToast(`Delivering to ${zone.areaName} — Same-day (3h+ notice) or schedule 7 days`);
+                          showToast(`Delivering to ${addr.label || 'Home'} — ${addr.area}`);
                         }}
-                        className={`rounded-full px-3 py-1.5 text-xs font-bold border transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[#0C831F] border-[#0C831F] text-white shadow-xs'
-                            : 'bg-white border-black/[0.1] text-neutral-800 hover:border-[#0C831F]'
-                        }`}
+                        className="rounded-full px-3 py-1.5 text-xs font-bold border bg-white border-black/[0.1] text-neutral-800 hover:border-[#0C831F] cursor-pointer"
                       >
-                        {zone.areaName} ({zone.pincode}) · Same-Day (3h+)
+                        {addr.label || 'Home'} · {addr.area}
                       </button>
-                    );
-                  })}
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowLocationPicker(false)}
+                  className="rounded-full bg-[#0C831F] px-4 py-1.5 text-xs font-extrabold text-white hover:bg-[#0A6B19] cursor-pointer"
+                >
+                  Confirm Location
+                </button>
               </div>
             </div>
           )}

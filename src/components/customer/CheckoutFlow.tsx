@@ -121,6 +121,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     storeSettings,
     savedAddresses,
     selectedPincode,
+    selectedLocation,
     setSelectedPincode,
     setCartCouponCode,
     addToCart,
@@ -139,17 +140,33 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     fullName: defaultAddr?.fullName || user?.displayName || '',
     phone: defaultAddr?.phone || '',
     houseFlat: defaultAddr?.houseFlat || '',
-    street: defaultAddr?.street || '',
-    area: defaultAddr?.area || '',
-    city: defaultAddr?.city || 'Kolhapur',
-    pincode: defaultAddr?.pincode || selectedPincode || '416012',
+    street: defaultAddr?.street || selectedLocation?.street || '',
+    area: defaultAddr?.area || selectedLocation?.area || '',
+    city: defaultAddr?.city || selectedLocation?.city || 'Kolhapur',
+    pincode: defaultAddr?.pincode || selectedLocation?.pincode || selectedPincode || '416012',
     landmark: defaultAddr?.landmark || '',
     instructions: defaultAddr?.instructions || '',
     label: defaultAddr?.label || 'Home',
-    ...(defaultAddr?.lat !== undefined ? { lat: defaultAddr.lat } : {}),
-    ...(defaultAddr?.lng !== undefined ? { lng: defaultAddr.lng } : {}),
-    ...(defaultAddr?.distanceKm !== undefined ? { distanceKm: defaultAddr.distanceKm } : {}),
-    ...(defaultAddr?.locationSource ? { locationSource: defaultAddr.locationSource } : {}),
+    ...(defaultAddr?.lat !== undefined
+      ? { lat: defaultAddr.lat }
+      : selectedLocation?.lat !== undefined
+        ? { lat: selectedLocation.lat }
+        : {}),
+    ...(defaultAddr?.lng !== undefined
+      ? { lng: defaultAddr.lng }
+      : selectedLocation?.lng !== undefined
+        ? { lng: selectedLocation.lng }
+        : {}),
+    ...(defaultAddr?.distanceKm !== undefined
+      ? { distanceKm: defaultAddr.distanceKm }
+      : selectedLocation?.distanceKm !== undefined
+        ? { distanceKm: selectedLocation.distanceKm }
+        : {}),
+    ...(defaultAddr?.locationSource
+      ? { locationSource: defaultAddr.locationSource }
+      : selectedLocation?.locationSource
+        ? { locationSource: selectedLocation.locationSource }
+        : {}),
   });
 
   // Pre-fill display name once user signs in with Google during checkout
