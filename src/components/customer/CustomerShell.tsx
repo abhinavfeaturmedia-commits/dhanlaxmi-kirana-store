@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  Bike,
   Bookmark,
   ChevronDown,
   ChevronRight,
@@ -12,6 +13,7 @@ import {
   Package,
   Phone,
   Search,
+  ShieldCheck,
   ShoppingBag,
   User,
 } from 'lucide-react';
@@ -78,7 +80,15 @@ function parseCustomerUrlState(defaultCatId: string): {
   return { tab, catId, q, orderId, productId };
 }
 
-export const CustomerShell: React.FC = () => {
+interface CustomerShellProps {
+  onOpenAdmin?: () => void;
+  onOpenRider?: () => void;
+}
+
+export const CustomerShell: React.FC<CustomerShellProps> = ({
+  onOpenAdmin,
+  onOpenRider,
+}) => {
   const {
     user,
     savedAddresses,
@@ -705,6 +715,35 @@ export const CustomerShell: React.FC = () => {
                     </span>
                   </div>
                 </div>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <a
+                  href="/admin"
+                  onClick={(e) => {
+                    if (onOpenAdmin && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                      e.preventDefault();
+                      onOpenAdmin();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#DCE1EA] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] font-semibold text-neutral-600 hover:border-[#0C831F]/40 hover:text-[#0C831F] transition-colors"
+                >
+                  <ShieldCheck className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Admin Login</span>
+                </a>
+                <a
+                  href="/rider"
+                  onClick={(e) => {
+                    if (onOpenRider && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && e.button === 0) {
+                      e.preventDefault();
+                      onOpenRider();
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-full border border-[#DCE1EA] bg-[#F8FAFC] px-2.5 py-1.5 text-[11px] font-semibold text-neutral-600 hover:border-[#0C831F]/40 hover:text-[#0C831F] transition-colors"
+                >
+                  <Bike className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Rider Login</span>
+                </a>
               </div>
             </div>
           </div>

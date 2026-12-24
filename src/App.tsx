@@ -74,7 +74,10 @@ export default function App() {
             <AdminShell onSwitchToStorefront={() => switchMode('customer')} />
           </Suspense>
         ) : (
-          <CustomerShell />
+          <CustomerShell
+            onOpenAdmin={() => switchMode('admin')}
+            onOpenRider={() => switchMode('rider')}
+          />
         )}
       </StoreProvider>
     </ErrorBoundary>
