@@ -240,6 +240,9 @@ export function registerAdminRoutes(
     const auth = await requireStaff(c, service, ['owner', 'manager']);
     if (!auth.ok) return c.json({ error: auth.error }, auth.statusCode);
     const zone = (await c.req.json()) as DeliveryZone;
+    if (!/^[1-9][0-9]{5}$/.test(String(zone?.pincode || '').replace(/\D/g, ''))) {
+      return c.json({ error: 'Enter a valid 6-digit Indian PIN code.' }, 400);
+    }
     return c.json({ zone: await service.upsertDeliveryZone(zone) });
   });
 

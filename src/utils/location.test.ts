@@ -8,10 +8,16 @@ import {
   formatDistanceLabel,
   getAddressDistanceKm,
   getLocationSourceBadge,
+  isFarFromStore,
+  isServiceablePincode,
   isValidLatLng,
+  parseNominatimAddress,
+  parseNominatimSearchResults,
+  resolveActiveDeliveryZone,
   sanitizeAndComputeOrderAddress,
   sanitizeCoords,
 } from './location';
+import type { DeliveryZone } from '../types/commerce';
 
 test('validates and sanitizes GPS coordinates safely', () => {
   assert.equal(isValidLatLng(16.69449, 74.21441), true);
@@ -123,4 +129,82 @@ test('returns human-friendly location source badges', () => {
   assert.equal(getLocationSourceBadge('gps'), 'GPS Pin');
   assert.equal(getLocationSourceBadge('map_pin'), 'Map Pin');
   assert.equal(getLocationSourceBadge(undefined), 'Pin Set');
+});
+
+test('rejects Null Island (0,0), blanks, booleans, and detects pins far from Kolhapur', () => {
+  assert.equal(sanitizeCoords(0, 0), null);
+  assert.equal(sanitizeCoords('0', '0'), null);
+  assert.equal(sanitizeCoords(undefined, undefined), null);
+  assert.equal(sanitizeCoords(false, true), null);
+  assert.equal(sanitizeCoords('   ', '74.2'), null);
+  assert.equal(isFarFromStore(4.2, 5), false);
+  assert.equal(isFarFromStore(12, 5), false);
+  assert.equal(isFarFromStore(25, 5), true);
+  assert.equal(isFarFromStore(null, 5), false);
+});
+
+test('resolveActiveDeliveryZone strictly matches active PIN without wrong fallback', () => {
+  const zones: DeliveryZone[] = [
+    {
+      id: 'z-1',
+      pincode: '416012',
+      areaName: 'Shivaji Peth',
+      deliveryFee: 15,
+      freeDeliveryThreshold: 299,
+      minOrderValue: 99,
+      estimatedMins: 180,
+      active: true,
+    },
+    {
+      id: 'z-2',
+      pincode: '416002',
+      areaName: 'Mangalwar Peth',
+      deliveryFee: 20,
+      freeDeliveryThreshold: 349,
+      minOrderValue: 129,
+      estimatedMins: 195,
+      active: false,
+    },
+  ];
+  assert.equal(resolveActiveDeliveryZone(zones, '416012')?.areaName, 'Shivaji Peth');
+  assert.equal(resolveActiveDeliveryZone(zones, '416002'), null); // paused zone
+  assert.equal(resolveActiveDeliveryZone(zones, '411001'), null); // Pune — never falls back to 416012
+  assert.equal(isServiceablePincode(zones, '416012'), true);
+  assert.equal(isServiceablePincode(zones, '411001'), false);
+});
+
+test('parses Kolhapur OpenStreetMap reverse & search payloads cleanly without Karvir overwriting city', () => {
+  const parsed = parseNominatimAddress({
+    display_name: 'Rankala Road, Shivaji Peth, Karvir, Kolhapur District, Maharashtra, 416012, India',
+    address: {
+      road: 'Rankala Road',
+      city_district: 'Shivaji Peth',
+      county: 'Karvir',
+      state_district: 'Kolhapur District',
+      postcode: '416 012',
+    },
+  });
+  assert.equal(parsed.street, 'Rankala Road');
+  assert.equal(parsed.area, 'Shivaji Peth');
+  assert.equal(parsed.city, 'Kolhapur');
+  assert.equal(parsed.pincode, '416012');
+
+  const searchItems = parseNominatimSearchResults([
+    {
+      lat: '16.6951',
+      lon: '74.2442',
+      name: 'Rajarampuri',
+      display_name: 'Rajarampuri, Kolhapur, Maharashtra, 416008, India',
+      address: { suburb: 'Rajarampuri', city: 'Kolhapur', postcode: '416008' },
+    },
+    {
+      // Null Island invalid entry must be skipped
+      lat: '0',
+      lon: '0',
+      name: 'Broken Place',
+    },
+  ]);
+  assert.equal(searchItems.length, 1);
+  assert.equal(searchItems[0].title, 'Rajarampuri');
+  assert.equal(searchItems[0].address.pincode, '416008');
 });

@@ -912,3 +912,255 @@ test('Turso pagination, search, overview metrics, customer persistence, staff-ro
     await close();
   }
 });
+
+test('Enforces delivery radius pre-payment, rejects Null Island rider pins, syncs customer records, sanitizes coords & prevents duplicate PIN zones', async () => {
+  const { baseUrl, close } = await startTestServer();
+  try {
+    const prod = SEED_PRODUCTS[0];
+    const cartItems = [
+      { productId: prod.id, quantity: Math.max(1, Math.ceil(150 / Math.max(1, prod.sellingPrice))) },
+    ];
+
+    // 1. Owner saves settings with invalid storeLat/storeLng/radius -> sanitized cleanly & keeps real Kolhapur coords
+    const badSettingsRes = await fetch(`${baseUrl}/api/admin/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({
+        storeLat: 0,
+        storeLng: 0,
+        deliveryRadiusKm: -5,
+        enforceDeliveryRadius: true,
+      }),
+    });
+    assert.equal(badSettingsRes.status, 200);
+    const badSettingsBody = (await badSettingsRes.json()) as {
+      storeSettings: { storeLat: number; storeLng: number; deliveryRadiusKm: number; enforceDeliveryRadius: boolean };
+    };
+    assert.ok(badSettingsBody.storeSettings.storeLat > 16 && badSettingsBody.storeSettings.storeLat < 17);
+    assert.ok(badSettingsBody.storeSettings.storeLng > 74 && badSettingsBody.storeSettings.storeLng < 75);
+    assert.ok(badSettingsBody.storeSettings.deliveryRadiusKm >= 0.5);
+    assert.equal(badSettingsBody.storeSettings.enforceDeliveryRadius, true);
+
+    // 2. /api/orders/validate and /api/payments/create-order block out-of-radius pins BEFORE payment (Pune coords!)
+    const puneCoords = { lat: 18.5204, lng: 73.8567 };
+    const farValidateRes = await fetch(`${baseUrl}/api/orders/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({
+        cartItems,
+        pincode: '416012',
+        lat: puneCoords.lat,
+        lng: puneCoords.lng,
+      }),
+    });
+    assert.equal(farValidateRes.status, 400);
+    const farValidateJson = (await farValidateRes.json()) as { valid: boolean; isOutsideRadius?: boolean };
+    assert.equal(farValidateJson.valid, false);
+    assert.equal(farValidateJson.isOutsideRadius, true);
+
+    const farPayRes = await fetch(`${baseUrl}/api/payments/create-order`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({
+        cartItems,
+        pincode: '416012',
+        method: 'UPI',
+        orderDraft: {
+          customerName: 'Far Shopper',
+          customerPhone: '9822334455',
+          deliveryAddress: {
+            fullName: 'Far Shopper',
+            phone: '9822334455',
+            houseFlat: '12',
+            street: 'MG Road',
+            area: 'Shivaji Peth',
+            city: 'Kolhapur',
+            pincode: '416012',
+            lat: puneCoords.lat,
+            lng: puneCoords.lng,
+          },
+        },
+      }),
+    });
+    assert.equal(farPayRes.status, 400);
+
+    // 3. Adding duplicate PIN with a different id updates the existing row instead of duplicating
+    const zone1Res = await fetch(`${baseUrl}/api/admin/zones`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({
+        id: 'custom-zone-dup-test',
+        pincode: '416012',
+        areaName: 'Shivaji Peth Updated',
+        deliveryFee: 10,
+        freeDeliveryThreshold: 250,
+        minOrderValue: 99,
+        estimatedMins: 180,
+        active: true,
+      }),
+    });
+    assert.equal(zone1Res.status, 200);
+    const catAfterZone = await fetch(`${baseUrl}/api/catalog`);
+    const catAfterZoneJson = (await catAfterZone.json()) as {
+      deliveryZones: Array<{ pincode: string; areaName: string }>;
+    };
+    const matches416012 = catAfterZoneJson.deliveryZones.filter((z) => z.pincode === '416012');
+    assert.equal(matches416012.length, 1);
+    assert.equal(matches416012[0].areaName, 'Shivaji Peth Updated');
+
+    // Invalid PIN rejected cleanly with 400
+    const badZoneRes = await fetch(`${baseUrl}/api/admin/zones`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ pincode: '000123', areaName: 'Bad', active: true }),
+    });
+    assert.equal(badZoneRes.status, 400);
+
+    // 4. Create nearby customer saved address + order, update order address with spoofed distanceKm, verify sanitization
+    const saveAddrRes = await fetch(`${baseUrl}/api/customer/addresses`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({
+        label: 'Home',
+        fullName: 'Riya Kulkarni',
+        phone: '9822445566',
+        houseFlat: 'Flat 202',
+        street: 'Rankala Road',
+        area: 'Shivaji Peth',
+        city: 'Kolhapur',
+        pincode: '416012',
+        lat: 16.6951,
+        lng: 74.2165,
+        locationSource: 'map_pin',
+      }),
+    });
+    assert.equal(saveAddrRes.status, 200);
+
+    const nearbyOrderRes = await fetch(`${baseUrl}/api/orders`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({
+        customerName: 'Riya Kulkarni',
+        customerPhone: '9822445566',
+        deliveryAddress: {
+          label: 'Home',
+          fullName: 'Riya Kulkarni',
+          phone: '9822445566',
+          houseFlat: 'Flat 202',
+          street: 'Rankala Road',
+          area: 'Shivaji Peth',
+          city: 'Kolhapur',
+          pincode: '416012',
+          lat: 16.6951,
+          lng: 74.2165,
+          distanceKm: 0.01,
+          locationSource: 'gps',
+        },
+        cartItems,
+        paymentMethod: 'COD',
+        idempotencyKey: 'loc-test-nearby-1',
+      }),
+    });
+    assert.equal(nearbyOrderRes.status, 201);
+    const nearbyOrder = ((await nearbyOrderRes.json()) as { order: { id: string; deliveryAddress: { distanceKm?: number } } }).order;
+    assert.ok(typeof nearbyOrder.deliveryAddress.distanceKm === 'number' && nearbyOrder.deliveryAddress.distanceKm > 0.1);
+
+    // Admin address edit recomputes authoritative distanceKm (never trusts client 0.01)
+    const editAddrRes = await fetch(`${baseUrl}/api/orders/${nearbyOrder.id}/address`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({
+        address: {
+          label: 'Home',
+          fullName: 'Riya Kulkarni',
+          phone: '9822445566',
+          houseFlat: 'Flat 202',
+          street: 'Rankala Road',
+          area: 'Shivaji Peth',
+          city: 'Kolhapur',
+          pincode: '416012',
+          lat: 16.696,
+          lng: 74.22,
+          distanceKm: 0.01,
+        },
+      }),
+    });
+    assert.equal(editAddrRes.status, 200);
+    const editedOrder = ((await editAddrRes.json()) as { order: { deliveryAddress: { distanceKm?: number } } }).order;
+    assert.ok(typeof editedOrder.deliveryAddress.distanceKm === 'number' && editedOrder.deliveryAddress.distanceKm > 0.5);
+
+    // 5. Create rider, assign order, reject Null Island (null / "" / 0,0), accept real pin & sync customer record
+    const { hashDriverPin } = await import('./src/utils/deliveryAuth.ts');
+    const hashedPin = await hashDriverPin('9822990011', '1234');
+    const driverStaffRes = await fetch(`${baseUrl}/api/admin/staff`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({
+        id: 'drv-loc-test',
+        name: 'Kiran Rider',
+        email: 'kiran.rider@dhanlaxmikirana.in',
+        phone: '9822990011',
+        role: 'delivery_driver',
+        active: true,
+        pinHash: hashedPin,
+      }),
+    });
+    assert.equal(driverStaffRes.status, 200);
+
+    const assignRes = await fetch(`${baseUrl}/api/orders/${nearbyOrder.id}/assign-driver`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ driverId: 'drv-loc-test' }),
+    });
+    assert.equal(assignRes.status, 200);
+
+    const loginRes = await fetch(`${baseUrl}/api/delivery/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '9822990011', pin: '1234' }),
+    });
+    assert.equal(loginRes.status, 200);
+    const { token: driverToken } = (await loginRes.json()) as { token: string };
+
+    // Blank / null / (0, 0) must be rejected with 400!
+    for (const badPayload of [
+      { lat: null, lng: null },
+      { lat: '', lng: '' },
+      { lat: 0, lng: 0 },
+    ]) {
+      const badPinRes = await fetch(`${baseUrl}/api/delivery/orders/${nearbyOrder.id}/location-pin`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Driver-Token': driverToken },
+        body: JSON.stringify(badPayload),
+      });
+      assert.equal(badPinRes.status, 400, `Expected 400 for payload ${JSON.stringify(badPayload)}`);
+    }
+
+    // Valid gate pin updates order + saved addresses + customers.addresses_json
+    const goodPinRes = await fetch(`${baseUrl}/api/delivery/orders/${nearbyOrder.id}/location-pin`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Driver-Token': driverToken },
+      body: JSON.stringify({ lat: 16.6955, lng: 74.2172, saveToCustomerAddress: true }),
+    });
+    assert.equal(goodPinRes.status, 200);
+    const goodPinBody = (await goodPinRes.json()) as {
+      ok: boolean;
+      savedAddressUpdated: boolean;
+      order: { deliveryAddress: { locationSource?: string; lat?: number } };
+    };
+    assert.equal(goodPinBody.ok, true);
+    assert.equal(goodPinBody.savedAddressUpdated, true);
+    assert.equal(goodPinBody.order.deliveryAddress.locationSource, 'driver_verified');
+
+    const custSearchRes = await fetch(`${baseUrl}/api/admin/customers?search=9822445566`, {
+      headers: { Authorization: 'Bearer owner-token' },
+    });
+    const custSearchJson = (await custSearchRes.json()) as {
+      items: Array<{ addresses: Array<{ locationSource?: string; lat?: number }> }>;
+    };
+    assert.equal(custSearchJson.items[0]?.addresses[0]?.locationSource, 'driver_verified');
+    assert.equal(custSearchJson.items[0]?.addresses[0]?.lat, 16.6955);
+  } finally {
+    await close();
+  }
+});

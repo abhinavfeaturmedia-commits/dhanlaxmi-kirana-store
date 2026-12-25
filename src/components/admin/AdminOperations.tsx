@@ -11,7 +11,7 @@ import { SelectDropdown } from '../ui/SelectDropdown';
 import { ImageUploadControl } from './ImageUploadControl';
 import { TimePicker } from '../ui/TimePicker';
 import { UpiQrMatrix } from '../UpiQrMatrix';
-import { getStoreCoords } from '../../utils/location';
+import { DEFAULT_STORE_COORDS, getStoreCoords } from '../../utils/location';
 import type { Banner, Coupon, DeliveryZone, StaffMember, StaffRole } from '../../types/commerce';
 
 const LocationPinPicker = React.lazy(() => import('../maps/LocationPinPicker'));
@@ -90,12 +90,19 @@ export const AdminDelivery: React.FC = () => {
     }
   };
 
+  const existingZoneMatch = deliveryZones.find(
+    (z) => z.pincode === zoneForm.pincode.trim() && z.id !== zoneForm.id
+  );
+
   const handleAddZone = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!/^[1-9][0-9]{5}$/.test(zoneForm.pincode) || savingZone) return;
     setSavingZone(true);
     try {
-      await upsertDeliveryZone(zoneForm);
+      await upsertDeliveryZone({
+        ...zoneForm,
+        id: existingZoneMatch?.id || zoneForm.id || `zone-${zoneForm.pincode}`,
+      });
       setZoneForm({
         id: '',
         pincode: '',
@@ -210,9 +217,38 @@ export const AdminDelivery: React.FC = () => {
         </div>
       </form>
 
-      {/* Add PIN Code Zone */}
+      {/* Add / Edit PIN Code Zone */}
       <form onSubmit={handleAddZone} className="apple-surface rounded-2xl p-5 space-y-3 text-xs">
-        <h2 className="text-sm font-extrabold text-neutral-950">Add Supported PIN Code</h2>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-extrabold text-neutral-950">
+            {zoneForm.id ? `Edit PIN Zone (${zoneForm.pincode})` : 'Add Supported PIN Code'}
+          </h2>
+          {zoneForm.id && (
+            <button
+              type="button"
+              onClick={() =>
+                setZoneForm({
+                  id: '',
+                  pincode: '',
+                  areaName: '',
+                  deliveryFee: 20,
+                  freeDeliveryThreshold: 299,
+                  minOrderValue: 99,
+                  estimatedMins: 180,
+                  active: true,
+                })
+              }
+              className="text-xs font-semibold text-neutral-600 hover:underline cursor-pointer"
+            >
+              Cancel Edit
+            </button>
+          )}
+        </div>
+        {existingZoneMatch && (
+          <p role="status" className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
+            PIN {existingZoneMatch.pincode} already exists ({existingZoneMatch.areaName}). Saving will update that zone instead of creating a duplicate.
+          </p>
+        )}
         <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
           <input
             type="text"
@@ -253,7 +289,7 @@ export const AdminDelivery: React.FC = () => {
             className="apple-btn-primary inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 font-bold min-h-[40px] cursor-pointer disabled:opacity-60"
           >
             {savingZone ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-            {savingZone ? 'Adding...' : 'Add PIN'}
+            {savingZone ? 'Saving...' : zoneForm.id || existingZoneMatch ? 'Update PIN' : 'Add PIN'}
           </button>
         </div>
       </form>
@@ -275,6 +311,14 @@ export const AdminDelivery: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label={`Edit zone ${zone.pincode}`}
+                onClick={() => setZoneForm(zone)}
+                className="apple-btn p-2 rounded-full text-neutral-500 hover:bg-[#F0F9F1] hover:text-[#0C831F] cursor-pointer"
+              >
+                <Edit2 className="w-4 h-4" />
+              </button>
               <button
                 type="button"
                 onClick={() => void upsertDeliveryZone({ ...zone, active: !zone.active })}
@@ -649,31 +693,67 @@ export const AdminSettings: React.FC = () => {
           />
         </div>
 
-        <React.Suspense
-          fallback={
-            <div className="rounded-2xl border border-[#DCE1EA] bg-[#F8FAFC] p-4 flex items-center justify-center gap-2 text-xs text-neutral-600 h-44">
-              <Loader2 className="w-4 h-4 animate-spin text-[#0C831F]" />
-              Loading shop pin map...
+        {(() => {
+          const savedStore = getStoreCoords(storeSettings);
+          const draftStore = getStoreCoords(draft);
+          const pinChanged =
+            Math.abs(savedStore.lat - draftStore.lat) > 1e-6 ||
+            Math.abs(savedStore.lng - draftStore.lng) > 1e-6;
+          return (
+            <div className="space-y-2">
+              <React.Suspense
+                fallback={
+                  <div className="rounded-2xl border border-[#DCE1EA] bg-[#F8FAFC] p-4 flex items-center justify-center gap-2 text-xs text-neutral-600 h-44">
+                    <Loader2 className="w-4 h-4 animate-spin text-[#0C831F]" />
+                    Loading shop pin map...
+                  </div>
+                }
+              >
+                <LocationPinPicker
+                  value={draftStore}
+                  showStoreReference={false}
+                  heightClassName="h-52 sm:h-60"
+                  title="Shop Map Pin (Starting Point for All Distances)"
+                  subtitle="Search your landmark, tap Use Shop GPS, or slide the green pin straight onto Dhanlaxmi Kirana Store's shutter door."
+                  gpsButtonLabel="Use Shop GPS"
+                  ariaLabel="Shop location pin map"
+                  onChange={(coords) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      storeLat: coords.lat,
+                      storeLng: coords.lng,
+                    }))
+                  }
+                />
+              </React.Suspense>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                <span className="text-neutral-600 font-mono-num">
+                  Saved shop coords: {savedStore.lat.toFixed(5)}, {savedStore.lng.toFixed(5)}
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {pinChanged && (
+                    <span className="rounded-full bg-amber-50 border border-amber-300 px-2.5 py-0.5 font-bold text-amber-900">
+                      Unsaved pin change — click Save Store Settings below
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({
+                        ...prev,
+                        storeLat: DEFAULT_STORE_COORDS.lat,
+                        storeLng: DEFAULT_STORE_COORDS.lng,
+                      }))
+                    }
+                    className="font-bold text-[#0C831F] hover:underline cursor-pointer"
+                  >
+                    Reset to Rankala Tower
+                  </button>
+                </div>
+              </div>
             </div>
-          }
-        >
-          <LocationPinPicker
-            value={getStoreCoords(draft)}
-            showStoreReference={false}
-            heightClassName="h-52 sm:h-60"
-            title="Shop Map Pin (Starting Point for All Distances)"
-            subtitle="Slide the green pin straight onto Dhanlaxmi Kirana Store's shutter door, then click Save Store Settings below."
-            gpsButtonLabel="Use Shop GPS"
-            ariaLabel="Shop location pin map"
-            onChange={(coords) =>
-              setDraft((prev) => ({
-                ...prev,
-                storeLat: coords.lat,
-                storeLng: coords.lng,
-              }))
-            }
-          />
-        </React.Suspense>
+          );
+        })()}
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           <div>

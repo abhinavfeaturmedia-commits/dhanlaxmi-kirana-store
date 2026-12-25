@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Bookmark, ChevronRight, Mic, Plus, Search, Sparkles, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
+import { resolveActiveDeliveryZone } from '../../utils/location';
 import { formatINR, matchesProductSearch } from '../../utils/pricing';
 import { ProductVisual } from '../ProductVisual';
 import { PaginationBar } from '../ui/PaginationBar';
@@ -118,8 +119,7 @@ export const SearchView: React.FC<SearchViewProps> = ({
       window.clearTimeout(statusTimer);
     };
   }, [fetchProductsPage, debouncedQuery, vegOnlyPreference, page, syncVersions.catalogVersion]);
-  const activeZone =
-    deliveryZones.find((z) => z.pincode === selectedPincode && z.active) || deliveryZones[0];
+  const activeZone = resolveActiveDeliveryZone(deliveryZones, selectedPincode);
   const etaMins = activeZone?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
 
   const categoryNameMap = useMemo(() => {

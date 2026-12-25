@@ -40,6 +40,8 @@ import {
   getAddressDistanceKm,
   getLocationSourceBadge,
   getStoreCoords,
+  isFarFromStore,
+  resolveActiveDeliveryZone,
 } from '../../utils/location';
 import type { LocationSource, SavedAddress } from '../../types/commerce';
 import { PWAInstallButton } from '../PWAControls';
@@ -137,6 +139,9 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     savedAddresses,
     saveAddress,
     deleteAddress,
+    deliveryZones,
+    selectedAddressId,
+    applyDeliverySelection,
     orders,
     coupons,
     recipes,
@@ -195,6 +200,11 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     }
   };
   const [addrError, setAddrError] = useState<string | null>(null);
+  const manualAddrFieldsRef = useRef<{ street: boolean; area: boolean; pincode: boolean }>({
+    street: false,
+    area: false,
+    pincode: false,
+  });
   const storeCoords = useMemo(() => getStoreCoords(storeSettings), [storeSettings]);
   const [newAddr, setNewAddr] = useState<{
     id?: string;
@@ -207,6 +217,7 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     city: string;
     pincode: string;
     landmark: string;
+    isDefault?: boolean;
     lat?: number;
     lng?: number;
     distanceKm?: number;
@@ -219,11 +230,13 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     street: '',
     area: '',
     city: 'Kolhapur',
-    pincode: '416012',
+    pincode: '',
     landmark: '',
+    isDefault: false,
   });
 
-  const resetNewAddr = () =>
+  const resetNewAddr = () => {
+    manualAddrFieldsRef.current = { street: false, area: false, pincode: false };
     setNewAddr({
       label: 'Home',
       fullName: user?.displayName || '',
@@ -232,12 +245,19 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
       street: '',
       area: '',
       city: 'Kolhapur',
-      pincode: '416012',
+      pincode: '',
       landmark: '',
+      isDefault: false,
     });
+  };
 
   const handleEditAddress = (addr: SavedAddress) => {
     setAddrError(null);
+    manualAddrFieldsRef.current = {
+      street: Boolean(addr.street.trim()),
+      area: Boolean(addr.area.trim()),
+      pincode: Boolean(addr.pincode.trim()),
+    };
     setNewAddr({
       id: addr.id,
       label: addr.label || 'Home',
@@ -249,6 +269,7 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
       city: addr.city,
       pincode: addr.pincode,
       landmark: addr.landmark || '',
+      isDefault: Boolean(addr.isDefault),
       ...(addr.lat !== undefined ? { lat: addr.lat } : {}),
       ...(addr.lng !== undefined ? { lng: addr.lng } : {}),
       ...(addr.distanceKm !== undefined ? { distanceKm: addr.distanceKm } : {}),
@@ -272,6 +293,15 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     setShowAddAddress(false);
     resetNewAddr();
   };
+
+  const newAddrZone = resolveActiveDeliveryZone(deliveryZones, newAddr.pincode);
+  const newAddrDistanceKm = getAddressDistanceKm(newAddr, storeSettings);
+  const isNewAddrFar = isFarFromStore(newAddrDistanceKm, storeSettings.deliveryRadiusKm);
+  const isNewAddrOutsideRadius = Boolean(
+    newAddrDistanceKm !== null &&
+      storeSettings.deliveryRadiusKm > 0 &&
+      newAddrDistanceKm > storeSettings.deliveryRadiusKm
+  );
 
   const handleShareApp = async () => {
     const shareText = `Order fresh groceries with same-day delivery (3+ hrs prior) or 7-day scheduling from ${storeSettings.storeName}, Shivaji Peth, Kolhapur!`;
@@ -728,7 +758,17 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => setShowAddAddress((v) => !v)}
+                  onClick={() => {
+                    setAddrError(null);
+                    if (showAddAddress && newAddr.id) {
+                      resetNewAddr();
+                    } else if (showAddAddress) {
+                      setShowAddAddress(false);
+                    } else {
+                      resetNewAddr();
+                      setShowAddAddress(true);
+                    }
+                  }}
                   className="blinkit-btn-primary inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-extrabold cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
@@ -754,11 +794,22 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                       storeCoords={storeCoords}
                       deliveryRadiusKm={storeSettings.deliveryRadiusKm}
                       heightClassName="h-44 sm:h-52"
+                      onClear={() => {
+                        setNewAddr((a) => {
+                          const { lat: _l, lng: _g, distanceKm: _d, locationSource: _s, ...rest } = a;
+                          void _l;
+                          void _g;
+                          void _d;
+                          void _s;
+                          return rest;
+                        });
+                      }}
                       onChange={(coords, source) => {
                         const est = getAddressDistanceKm(
                           { lat: coords.lat, lng: coords.lng },
                           storeSettings
                         );
+                        manualAddrFieldsRef.current = { street: false, area: false, pincode: false };
                         setNewAddr((a) => ({
                           ...a,
                           lat: coords.lat,
@@ -770,10 +821,16 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                       onAddressDetected={(detected) => {
                         setNewAddr((a) => ({
                           ...a,
-                          street: a.street.trim() ? a.street : detected.street || a.street,
-                          area: a.area.trim() ? a.area : detected.area || a.area,
+                          street: manualAddrFieldsRef.current.street
+                            ? a.street
+                            : detected.street || a.street,
+                          area: manualAddrFieldsRef.current.area
+                            ? a.area
+                            : detected.area || a.area,
                           city: detected.city || a.city || 'Kolhapur',
-                          pincode: a.pincode.trim() ? a.pincode : detected.pincode || a.pincode,
+                          pincode: manualAddrFieldsRef.current.pincode
+                            ? a.pincode
+                            : detected.pincode || a.pincode,
                         }));
                       }}
                     />
@@ -827,7 +884,10 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                       aria-label="Street or Lane"
                       placeholder="Street / Lane *"
                       value={newAddr.street}
-                      onChange={(e) => setNewAddr((a) => ({ ...a, street: e.target.value }))}
+                      onChange={(e) => {
+                        manualAddrFieldsRef.current.street = e.target.value.trim().length > 0;
+                        setNewAddr((a) => ({ ...a, street: e.target.value }));
+                      }}
                       className="rounded-xl border border-[#DCE1EA] bg-white px-3 py-2"
                     />
                   </div>
@@ -839,7 +899,10 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                       aria-label="Area or Peth"
                       placeholder="Area / Peth *"
                       value={newAddr.area}
-                      onChange={(e) => setNewAddr((a) => ({ ...a, area: e.target.value }))}
+                      onChange={(e) => {
+                        manualAddrFieldsRef.current.area = e.target.value.trim().length > 0;
+                        setNewAddr((a) => ({ ...a, area: e.target.value }));
+                      }}
                       className="rounded-xl border border-[#DCE1EA] bg-white px-3 py-2"
                     />
                     <input
@@ -859,14 +922,52 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                       inputMode="numeric"
                       autoComplete="postal-code"
                       aria-label="PIN Code"
-                      placeholder="PIN Code *"
+                      placeholder="PIN Code (e.g. 416012) *"
                       value={newAddr.pincode}
-                      onChange={(e) =>
-                        setNewAddr((a) => ({ ...a, pincode: e.target.value.replace(/\D/g, '').slice(0, 6) }))
-                      }
+                      onChange={(e) => {
+                        const val = e.target.value.replace(/\D/g, '').slice(0, 6);
+                        manualAddrFieldsRef.current.pincode = val.length > 0;
+                        setNewAddr((a) => ({ ...a, pincode: val }));
+                      }}
                       className="rounded-xl border border-[#DCE1EA] bg-white px-3 py-2 font-mono-num"
                     />
                   </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs items-center">
+                    <input
+                      type="text"
+                      aria-label="Landmark"
+                      placeholder="Landmark (optional, e.g. Near Rankala Stand)"
+                      value={newAddr.landmark}
+                      onChange={(e) => setNewAddr((a) => ({ ...a, landmark: e.target.value }))}
+                      className="rounded-xl border border-[#DCE1EA] bg-white px-3 py-2"
+                    />
+                    <div className="rounded-xl bg-white border border-[#DCE1EA] px-3 py-2">
+                      <AppleSwitch
+                        checked={Boolean(newAddr.isDefault)}
+                        onChange={(val) => setNewAddr((a) => ({ ...a, isDefault: val }))}
+                        label="Set as default address"
+                        accent="green"
+                        size="sm"
+                        labelPosition="left"
+                      />
+                    </div>
+                  </div>
+                  {((newAddr.pincode.length === 6 && !newAddrZone) || isNewAddrOutsideRadius || isNewAddrFar) && (
+                    <p
+                      role="status"
+                      className={`rounded-xl border px-3 py-2 text-[11px] font-semibold ${
+                        isNewAddrFar || (newAddr.pincode.length === 6 && !newAddrZone)
+                          ? 'bg-red-50 border-red-200 text-red-800'
+                          : 'bg-amber-50 border-amber-300 text-amber-900'
+                      }`}
+                    >
+                      {isNewAddrFar
+                        ? `Heads up: Dropped pin looks very far from Kolhapur (~${formatDistanceLabel(newAddrDistanceKm)}).`
+                        : newAddr.pincode.length === 6 && !newAddrZone
+                          ? `Heads up: PIN ${newAddr.pincode} is not currently in our active delivery zones (${deliveryZones.filter((z) => z.active).map((z) => z.pincode).join(', ')}).`
+                          : `Heads up: Dropped pin is ~${formatDistanceLabel(newAddrDistanceKm)} away (beyond ${storeSettings.deliveryRadiusKm} km radius).`}
+                    </p>
+                  )}
                   <div className="flex justify-end gap-2">
                     <button
                       type="button"
@@ -924,12 +1025,47 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                           >
                             {hasPin ? 'Edit pin' : 'Add pin'}
                           </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              applyDeliverySelection({
+                                pincode: addr.pincode,
+                                addressId: addr.id,
+                                location:
+                                  addr.lat !== undefined && addr.lng !== undefined
+                                    ? {
+                                        lat: addr.lat,
+                                        lng: addr.lng,
+                                        distanceKm: addr.distanceKm,
+                                        locationSource: addr.locationSource,
+                                        label: addr.label || 'Home',
+                                        street: addr.street,
+                                        area: addr.area,
+                                        city: addr.city,
+                                        pincode: addr.pincode,
+                                      }
+                                    : null,
+                              });
+                              showToast(`Active delivery set to ${addr.label || 'Home'} — ${addr.area}`);
+                            }}
+                            className={`text-[10.5px] font-extrabold hover:underline cursor-pointer ${
+                              selectedAddressId === addr.id ? 'text-[#2563EB]' : 'text-neutral-700'
+                            }`}
+                          >
+                            {selectedAddressId === addr.id ? 'Selected' : 'Deliver here'}
+                          </button>
                         </div>
                       </div>
                       <button
                         type="button"
                         aria-label={`Delete address ${addr.label}`}
-                        onClick={() => void deleteAddress(addr.id)}
+                        onClick={() => {
+                          if (newAddr.id === addr.id) {
+                            setShowAddAddress(false);
+                            resetNewAddr();
+                          }
+                          void deleteAddress(addr.id);
+                        }}
                         className="p-1.5 text-neutral-400 hover:text-red-600 cursor-pointer shrink-0"
                       >
                         <Trash2 className="w-4 h-4" />

@@ -13,7 +13,7 @@ import {
   normalizeProductPricingAndStock,
   roundMoney,
 } from '../../src/utils/pricing.ts';
-import { sanitizeAndComputeOrderAddress } from '../../src/utils/location.ts';
+import { sanitizeAndComputeOrderAddress, sanitizeCoords } from '../../src/utils/location.ts';
 import type {
   AuditLogEntry,
   Banner,
@@ -1016,7 +1016,26 @@ export class TursoCatalogRepo {
 
   public async upsertDeliveryZone(zone: DeliveryZone): Promise<DeliveryZone> {
     await ensureDatabaseReady(this.db);
-    const clean: DeliveryZone = { ...zone, id: zone.id?.trim() || makeServerId('zone') };
+    const cleanPin = String(zone.pincode || '').replace(/\D/g, '').slice(0, 6);
+    if (!/^[1-9][0-9]{5}$/.test(cleanPin)) {
+      throw new Error('Enter a valid 6-digit Indian PIN code.');
+    }
+    const existingByPin = await this.db.execute({
+      sql: `SELECT id FROM delivery_zones WHERE pincode = ? LIMIT 1`,
+      args: [cleanPin],
+    });
+    const matchedId = existingByPin.rows[0]?.id ? String(existingByPin.rows[0].id) : '';
+    const clean: DeliveryZone = {
+      ...zone,
+      id: matchedId || zone.id?.trim() || `zone-${cleanPin}`,
+      pincode: cleanPin,
+      areaName: String(zone.areaName || `PIN ${cleanPin}`).trim(),
+      deliveryFee: Math.max(0, Number(zone.deliveryFee) || 0),
+      freeDeliveryThreshold: Math.max(0, Number(zone.freeDeliveryThreshold) || 0),
+      minOrderValue: Math.max(0, Number(zone.minOrderValue) || 0),
+      estimatedMins: Math.max(5, Math.round(Number(zone.estimatedMins) || 180)),
+      active: Boolean(zone.active),
+    };
     await this.db.execute({
       sql: `INSERT INTO delivery_zones (id, pincode, area_name, delivery_fee, free_delivery_threshold, min_order_value, estimated_mins, active)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -1120,7 +1139,29 @@ export class TursoCatalogRepo {
   public async updateStoreSettings(next: Partial<StoreSettings>, actor: VerifiedStaffActor): Promise<StoreSettings> {
     await ensureDatabaseReady(this.db);
     const current = await this.getStoreSettings();
-    const merged: StoreSettings = { ...current, ...next, updatedAt: new Date().toISOString() };
+    const rawRadius = next.deliveryRadiusKm !== undefined ? Number(next.deliveryRadiusKm) : current.deliveryRadiusKm;
+    const safeRadius = Number.isFinite(rawRadius) && rawRadius >= 0.5 ? Math.round(rawRadius * 10) / 10 : Math.max(0.5, Number(current.deliveryRadiusKm) || 5);
+    const hasIncomingCoords = next.storeLat !== undefined || next.storeLng !== undefined;
+    const cleanIncomingCoords = hasIncomingCoords
+      ? sanitizeCoords(
+          next.storeLat !== undefined ? next.storeLat : current.storeLat,
+          next.storeLng !== undefined ? next.storeLng : current.storeLng
+        )
+      : null;
+    const fallbackCoords = sanitizeCoords(current.storeLat, current.storeLng);
+    const resolvedCoords = cleanIncomingCoords || fallbackCoords;
+
+    const merged: StoreSettings = {
+      ...current,
+      ...next,
+      deliveryRadiusKm: safeRadius,
+      ...(resolvedCoords ? { storeLat: resolvedCoords.lat, storeLng: resolvedCoords.lng } : {}),
+      enforceDeliveryRadius:
+        next.enforceDeliveryRadius !== undefined
+          ? Boolean(next.enforceDeliveryRadius)
+          : Boolean(current.enforceDeliveryRadius),
+      updatedAt: new Date().toISOString(),
+    };
     await this.db.execute({
       sql: `INSERT INTO store_settings (id, data_json, updated_at) VALUES ('default', ?, ?)
             ON CONFLICT(id) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at`,

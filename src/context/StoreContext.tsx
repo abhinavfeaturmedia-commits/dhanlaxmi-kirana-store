@@ -73,6 +73,12 @@ import {
   normalizeIndianPhone,
   type DriverOrderView,
 } from '../utils/deliveryAuth';
+import {
+  calculateDistanceKm,
+  getStoreCoords,
+  sanitizeCoords,
+  sanitizeLocationSource,
+} from '../utils/location';
 
 const SEED_ORDER_IDS = new Set(SEED_ORDERS.map((o) => o.id));
 
@@ -83,6 +89,7 @@ const STORAGE_KEYS = {
   recentSearches: 'dhanlaxmi_kirana_recent_searches_v1',
   selectedPincode: 'dhanlaxmi_kirana_pincode_v1',
   selectedLocation: 'dhanlaxmi_kirana_location_v1',
+  selectedAddressId: 'dhanlaxmi_kirana_address_id_v1',
   orders: 'dhanlaxmi_kirana_orders_v1',
   wishlist: 'dhanlaxmi_kirana_wishlist_v1',
   notifyOutOfStock: 'dhanlaxmi_kirana_notify_v1',
@@ -293,6 +300,7 @@ interface StoreContextValue {
   cartCouponCode: string;
   selectedPincode: string;
   selectedLocation: SelectedLocationPin | null;
+  selectedAddressId: string | null;
   savedAddresses: SavedAddress[];
   recentSearches: string[];
   wishlistIds: string[];
@@ -304,12 +312,18 @@ interface StoreContextValue {
   deliveryDriverSession: DeliveryDriverSession | null;
   cartSummary: CartCalculationResult;
   setSelectedPincode: (pincode: string) => void;
+  setSelectedAddressId: (addressId: string | null) => void;
   setSelectedLocation: (
     location:
       | SelectedLocationPin
       | null
       | ((prev: SelectedLocationPin | null) => SelectedLocationPin | null)
   ) => void;
+  applyDeliverySelection: (selection: {
+    pincode?: string;
+    location: SelectedLocationPin | null;
+    addressId?: string | null;
+  }) => void;
   setCartCouponCode: (code: string) => void;
   addToCart: (productId: string, variantId?: string, qty?: number) => void;
   updateCartQty: (productId: string, variantId: string, qty: number) => void;
@@ -504,17 +518,19 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   });
   const [selectedLocation, setSelectedLocationState] = useState<SelectedLocationPin | null>(() => {
     const stored = readStorage<SelectedLocationPin | null>(STORAGE_KEYS.selectedLocation, null);
-    if (
-      stored &&
-      typeof stored.lat === 'number' &&
-      typeof stored.lng === 'number' &&
-      Number.isFinite(stored.lat) &&
-      Number.isFinite(stored.lng)
-    ) {
-      return stored;
-    }
-    return null;
+    if (!stored) return null;
+    const clean = sanitizeCoords(stored.lat, stored.lng);
+    if (!clean) return null;
+    return {
+      ...stored,
+      lat: clean.lat,
+      lng: clean.lng,
+      locationSource: sanitizeLocationSource(stored.locationSource),
+    };
   });
+  const [selectedAddressId, setSelectedAddressIdState] = useState<string | null>(() =>
+    readStorage<string | null>(STORAGE_KEYS.selectedAddressId, null)
+  );
   const [savedAddresses, setSavedAddresses] = useState<SavedAddress[]>(() =>
     sanitizeStoredAddresses(readStorage<SavedAddress[]>(STORAGE_KEYS.addresses, []))
   );
@@ -577,6 +593,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   useEffect(() => writeStorage(STORAGE_KEYS.coupon, cartCouponCode), [cartCouponCode]);
   useEffect(() => writeStorage(STORAGE_KEYS.selectedPincode, selectedPincode), [selectedPincode]);
   useEffect(() => writeStorage(STORAGE_KEYS.selectedLocation, selectedLocation), [selectedLocation]);
+  useEffect(() => writeStorage(STORAGE_KEYS.selectedAddressId, selectedAddressId), [selectedAddressId]);
   useEffect(() => {
     const pin = selectedLocation?.pincode?.trim();
     if (pin && /^[1-9][0-9]{5}$/.test(pin)) {
@@ -1353,6 +1370,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     setSelectedPincodeState(pincode.trim());
   }, []);
 
+  const setSelectedAddressId = useCallback((addressId: string | null) => {
+    setSelectedAddressIdState(addressId);
+  }, []);
+
   const setSelectedLocation = useCallback(
     (
       updater:
@@ -1360,9 +1381,46 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         | null
         | ((prev: SelectedLocationPin | null) => SelectedLocationPin | null)
     ) => {
-      setSelectedLocationState((prev) =>
-        typeof updater === 'function' ? updater(prev) : updater
-      );
+      setSelectedLocationState((prev) => {
+        const next = typeof updater === 'function' ? updater(prev) : updater;
+        if (!next) return null;
+        const clean = sanitizeCoords(next.lat, next.lng);
+        if (!clean) return null;
+        return {
+          ...next,
+          lat: clean.lat,
+          lng: clean.lng,
+          locationSource: sanitizeLocationSource(next.locationSource),
+        };
+      });
+    },
+    []
+  );
+
+  const applyDeliverySelection = useCallback(
+    (selection: {
+      pincode?: string;
+      location: SelectedLocationPin | null;
+      addressId?: string | null;
+    }) => {
+      const nextLoc = selection.location ? sanitizeCoords(selection.location.lat, selection.location.lng) : null;
+      const sanitizedLoc =
+        selection.location && nextLoc
+          ? {
+              ...selection.location,
+              lat: nextLoc.lat,
+              lng: nextLoc.lng,
+              locationSource: sanitizeLocationSource(selection.location.locationSource),
+            }
+          : null;
+      setSelectedLocationState(sanitizedLoc);
+      if (selection.addressId !== undefined) {
+        setSelectedAddressIdState(selection.addressId);
+      }
+      const nextPin = (selection.pincode ?? sanitizedLoc?.pincode ?? '').trim();
+      if (nextPin && /^[1-9][0-9]{5}$/.test(nextPin)) {
+        setSelectedPincodeState(nextPin);
+      }
     },
     []
   );
@@ -1622,17 +1680,57 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       const now = new Date().toISOString();
       const cleanedAddrPhone =
         address.phone.replace(/\D/g, '').slice(-10) || address.phone.trim();
+      const cleanCoords = sanitizeCoords(address.lat, address.lng);
+      const cleanDistanceKm = cleanCoords
+        ? calculateDistanceKm(getStoreCoords(storeSettings), cleanCoords).estimatedRoadKm
+        : undefined;
+      const cleanSource = cleanCoords
+        ? sanitizeLocationSource(address.locationSource) || 'map_pin'
+        : undefined;
+      const { lat: _l, lng: _g, distanceKm: _d, locationSource: _s, ...baseFields } = address;
+      void _l;
+      void _g;
+      void _d;
+      void _s;
       const localRecord: SavedAddress = {
-        ...address,
+        ...baseFields,
         label: address.label?.trim() || 'Home',
         city: address.city?.trim() || 'Kolhapur',
+        pincode: address.pincode.trim(),
         phone: cleanedAddrPhone,
+        ...(cleanCoords ? { lat: cleanCoords.lat, lng: cleanCoords.lng } : {}),
+        ...(cleanDistanceKm !== undefined ? { distanceKm: cleanDistanceKm } : {}),
+        ...(cleanSource ? { locationSource: cleanSource } : {}),
         id: address.id || makeId('addr'),
         userId: user?.uid || 'guest',
         createdAt: now,
         updatedAt: now,
       };
-      setSavedAddresses((prev) => [localRecord, ...prev.filter((a) => a.id !== localRecord.id)]);
+      setSavedAddresses((prev) => {
+        const others = prev
+          .filter((a) => a.id !== localRecord.id)
+          .map((a) => (localRecord.isDefault ? { ...a, isDefault: false } : a));
+        return localRecord.isDefault ? [localRecord, ...others] : [localRecord, ...others];
+      });
+      if (selectedAddressId && selectedAddressId === localRecord.id) {
+        applyDeliverySelection({
+          pincode: localRecord.pincode,
+          addressId: localRecord.id,
+          location: cleanCoords
+            ? {
+                lat: cleanCoords.lat,
+                lng: cleanCoords.lng,
+                distanceKm: cleanDistanceKm,
+                locationSource: cleanSource,
+                label: localRecord.label || 'Home',
+                street: localRecord.street,
+                area: localRecord.area,
+                city: localRecord.city,
+                pincode: localRecord.pincode,
+              }
+            : null,
+        });
+      }
       const isAuthed = Boolean(user && user.emailVerified);
       if (isAuthed) {
         try {
@@ -1645,10 +1743,12 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           });
           const data = await tryReadOptionalJson<{ address?: SavedAddress }>(res);
           if (res.ok && data?.address) {
-            setSavedAddresses((prev) => [
-              data.address!,
-              ...prev.filter((a) => a.id !== data.address!.id && a.id !== localRecord.id),
-            ]);
+            setSavedAddresses((prev) => {
+              const others = prev
+                .filter((a) => a.id !== data.address!.id && a.id !== localRecord.id)
+                .map((a) => (data.address!.isDefault ? { ...a, isDefault: false } : a));
+              return [data.address!, ...others];
+            });
             showToast('Delivery address saved.');
             return data.address;
           }
@@ -1659,12 +1759,15 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       showToast('Delivery address saved.');
       return localRecord;
     },
-    [user, buildAuthHeaders, showToast]
+    [user, storeSettings, selectedAddressId, applyDeliverySelection, buildAuthHeaders, showToast]
   );
 
   const deleteAddress = useCallback(
     async (addressId: string) => {
       setSavedAddresses((prev) => prev.filter((a) => a.id !== addressId));
+      if (selectedAddressId === addressId) {
+        setSelectedAddressIdState(null);
+      }
       const isAuthed = Boolean(user && user.emailVerified);
       if (isAuthed) {
         try {
@@ -1679,7 +1782,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         }
       }
     },
-    [user, buildAuthHeaders]
+    [user, selectedAddressId, buildAuthHeaders]
   );
 
   const placeOrder = useCallback(
@@ -3010,6 +3113,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     cartCouponCode,
     selectedPincode,
     selectedLocation,
+    selectedAddressId,
     savedAddresses,
     recentSearches,
     wishlistIds,
@@ -3021,7 +3125,9 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     deliveryDriverSession,
     cartSummary,
     setSelectedPincode,
+    setSelectedAddressId,
     setSelectedLocation,
+    applyDeliverySelection,
     setCartCouponCode,
     addToCart,
     updateCartQty,

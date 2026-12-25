@@ -1,7 +1,15 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Search, X } from 'lucide-react';
+import { Check, ExternalLink, MapPin, Search, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatINR } from '../../utils/pricing';
+import {
+  buildGoogleMapsDirectionsUrl,
+  formatDistanceLabel,
+  getAddressCoords,
+  getAddressDistanceKm,
+  getLocationSourceBadge,
+  getStoreCoords,
+} from '../../utils/location';
 import { PaginationBar } from '../ui/PaginationBar';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import type { AdminPaymentSummary, CustomerRecord, Order, PaymentRecord } from '../../types/commerce';
@@ -10,6 +18,7 @@ export const AdminCustomers: React.FC = () => {
   const {
     customers,
     orders,
+    storeSettings,
     dbCounts,
     syncVersions,
     fetchAdminCustomersPage,
@@ -243,11 +252,42 @@ export const AdminCustomers: React.FC = () => {
 
             <div className="text-xs space-y-2">
               <h3 className="font-extrabold text-neutral-800">Saved Addresses</h3>
-              {selected.addresses.map((a, idx) => (
-                <p key={idx} className="rounded-2xl bg-neutral-100/70 border border-black/[0.04] p-3 text-neutral-700">
-                  {a.houseFlat}, {a.street}, {a.area}, {a.city} - {a.pincode}
-                </p>
-              ))}
+              {selected.addresses.map((a, idx) => {
+                const hasPin = Boolean(getAddressCoords(a));
+                const distKm = getAddressDistanceKm(a, storeSettings);
+                return (
+                  <div
+                    key={idx}
+                    className="rounded-2xl bg-neutral-100/70 border border-black/[0.04] p-3 text-neutral-700 space-y-1.5"
+                  >
+                    <p>
+                      {a.houseFlat}, {a.street}, {a.area}, {a.city} - {a.pincode}
+                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                      {hasPin ? (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#F0F9F1] border border-[#0C831F]/25 px-2 py-0.5 text-[#0C831F]">
+                          <MapPin className="w-3 h-3" />
+                          {distKm !== null ? `~${formatDistanceLabel(distKm)} · ` : ''}
+                          {getLocationSourceBadge(a.locationSource)}
+                        </span>
+                      ) : (
+                        <span className="rounded-full bg-amber-50 border border-amber-200 px-2 py-0.5 text-amber-800">
+                          No map pin
+                        </span>
+                      )}
+                      <a
+                        href={buildGoogleMapsDirectionsUrl(a, getStoreCoords(storeSettings))}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-full bg-white border border-[#DCE1EA] px-2 py-0.5 text-neutral-800 hover:border-[#0C831F] hover:text-[#0C831F]"
+                      >
+                        <span>{hasPin ? 'Route' : 'Maps'}</span>
+                        <ExternalLink className="w-2.5 h-2.5" />
+                      </a>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
 
             <div className="text-xs space-y-2">

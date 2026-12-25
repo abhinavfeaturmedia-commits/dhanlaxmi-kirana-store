@@ -78,6 +78,8 @@ import {
   getAddressDistanceKm,
   getLocationSourceBadge,
   getStoreCoords,
+  isFarFromStore,
+  resolveActiveDeliveryZone,
 } from '../../utils/location';
 import type { DeliveryAddress, LocationSource, Order, PaymentMethod, Product } from '../../types/commerce';
 
@@ -122,7 +124,8 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     savedAddresses,
     selectedPincode,
     selectedLocation,
-    setSelectedPincode,
+    selectedAddressId,
+    applyDeliverySelection,
     setCartCouponCode,
     addToCart,
     updateCartQty,
@@ -133,41 +136,100 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   } = useStore();
 
   const [viewStage, setViewStage] = useState<CheckoutViewStage>('checkout');
-  const defaultAddr = savedAddresses[0];
-  const userEditedPincodeRef = useRef(false);
-
-  const [form, setForm] = useState<DeliveryAddress>({
-    fullName: defaultAddr?.fullName || user?.displayName || '',
-    phone: defaultAddr?.phone || '',
-    houseFlat: defaultAddr?.houseFlat || '',
-    street: defaultAddr?.street || selectedLocation?.street || '',
-    area: defaultAddr?.area || selectedLocation?.area || '',
-    city: defaultAddr?.city || selectedLocation?.city || 'Kolhapur',
-    pincode: defaultAddr?.pincode || selectedLocation?.pincode || selectedPincode || '416012',
-    landmark: defaultAddr?.landmark || '',
-    instructions: defaultAddr?.instructions || '',
-    label: defaultAddr?.label || 'Home',
-    ...(defaultAddr?.lat !== undefined
-      ? { lat: defaultAddr.lat }
-      : selectedLocation?.lat !== undefined
-        ? { lat: selectedLocation.lat }
-        : {}),
-    ...(defaultAddr?.lng !== undefined
-      ? { lng: defaultAddr.lng }
-      : selectedLocation?.lng !== undefined
-        ? { lng: selectedLocation.lng }
-        : {}),
-    ...(defaultAddr?.distanceKm !== undefined
-      ? { distanceKm: defaultAddr.distanceKm }
-      : selectedLocation?.distanceKm !== undefined
-        ? { distanceKm: selectedLocation.distanceKm }
-        : {}),
-    ...(defaultAddr?.locationSource
-      ? { locationSource: defaultAddr.locationSource }
-      : selectedLocation?.locationSource
-        ? { locationSource: selectedLocation.locationSource }
-        : {}),
+  const selectedSavedAddr = selectedAddressId
+    ? savedAddresses.find((a) => a.id === selectedAddressId)
+    : undefined;
+  const fallbackSavedAddr = savedAddresses[0];
+  const manualFieldsRef = useRef<{ street: boolean; area: boolean; pincode: boolean }>({
+    street: false,
+    area: false,
+    pincode: false,
   });
+
+  const [form, setForm] = useState<DeliveryAddress>(() => {
+    // 1. Explicit saved address chosen by user — use ONLY that address and its own coordinates.
+    if (selectedSavedAddr) {
+      return {
+        id: selectedSavedAddr.id,
+        fullName: selectedSavedAddr.fullName || user?.displayName || '',
+        phone: selectedSavedAddr.phone || '',
+        houseFlat: selectedSavedAddr.houseFlat || '',
+        street: selectedSavedAddr.street || '',
+        area: selectedSavedAddr.area || '',
+        city: selectedSavedAddr.city || 'Kolhapur',
+        pincode: selectedSavedAddr.pincode || '',
+        landmark: selectedSavedAddr.landmark || '',
+        instructions: selectedSavedAddr.instructions || '',
+        label: selectedSavedAddr.label || 'Home',
+        ...(selectedSavedAddr.lat !== undefined && selectedSavedAddr.lng !== undefined
+          ? {
+              lat: selectedSavedAddr.lat,
+              lng: selectedSavedAddr.lng,
+              ...(selectedSavedAddr.distanceKm !== undefined ? { distanceKm: selectedSavedAddr.distanceKm } : {}),
+              ...(selectedSavedAddr.locationSource ? { locationSource: selectedSavedAddr.locationSource } : {}),
+            }
+          : {}),
+      };
+    }
+    // 2. Explicit map pin dropped in header — never mix it with another saved address's street/area/PIN!
+    if (selectedLocation) {
+      return {
+        fullName: fallbackSavedAddr?.fullName || user?.displayName || '',
+        phone: fallbackSavedAddr?.phone || '',
+        houseFlat: '',
+        street: selectedLocation.street || '',
+        area: selectedLocation.area || '',
+        city: selectedLocation.city || 'Kolhapur',
+        pincode: selectedLocation.pincode || selectedPincode || '',
+        landmark: '',
+        instructions: '',
+        label: selectedLocation.label && selectedLocation.label !== 'PINNED' ? selectedLocation.label : 'Home',
+        lat: selectedLocation.lat,
+        lng: selectedLocation.lng,
+        ...(selectedLocation.distanceKm !== undefined ? { distanceKm: selectedLocation.distanceKm } : {}),
+        ...(selectedLocation.locationSource ? { locationSource: selectedLocation.locationSource } : {}),
+      };
+    }
+    // 3. Default saved address — use ONLY its own coordinates.
+    if (fallbackSavedAddr) {
+      return {
+        id: fallbackSavedAddr.id,
+        fullName: fallbackSavedAddr.fullName || user?.displayName || '',
+        phone: fallbackSavedAddr.phone || '',
+        houseFlat: fallbackSavedAddr.houseFlat || '',
+        street: fallbackSavedAddr.street || '',
+        area: fallbackSavedAddr.area || '',
+        city: fallbackSavedAddr.city || 'Kolhapur',
+        pincode: fallbackSavedAddr.pincode || '',
+        landmark: fallbackSavedAddr.landmark || '',
+        instructions: fallbackSavedAddr.instructions || '',
+        label: fallbackSavedAddr.label || 'Home',
+        ...(fallbackSavedAddr.lat !== undefined && fallbackSavedAddr.lng !== undefined
+          ? {
+              lat: fallbackSavedAddr.lat,
+              lng: fallbackSavedAddr.lng,
+              ...(fallbackSavedAddr.distanceKm !== undefined ? { distanceKm: fallbackSavedAddr.distanceKm } : {}),
+              ...(fallbackSavedAddr.locationSource ? { locationSource: fallbackSavedAddr.locationSource } : {}),
+            }
+          : {}),
+      };
+    }
+    // 4. Fresh visitor — blank form with currently chosen PIN.
+    return {
+      fullName: user?.displayName || '',
+      phone: '',
+      houseFlat: '',
+      street: '',
+      area: '',
+      city: 'Kolhapur',
+      pincode: selectedPincode || '',
+      landmark: '',
+      instructions: '',
+      label: 'Home',
+    };
+  });
+
+  const defaultAddr = selectedSavedAddr || fallbackSavedAddr;
 
   // Pre-fill display name once user signs in with Google during checkout
   useEffect(() => {
@@ -175,13 +237,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       setForm((f) => ({ ...f, fullName: user.displayName || '' }));
     }
   }, [user?.displayName, form.fullName]);
-
-  // Keep header-selected delivery PIN synced into checkout until customer explicitly overrides it
-  useEffect(() => {
-    if (!userEditedPincodeRef.current && selectedPincode && selectedPincode !== form.pincode) {
-      setForm((f) => ({ ...f, pincode: selectedPincode }));
-    }
-  }, [selectedPincode, form.pincode]);
 
   const [saveAddressForFuture, setSaveAddressForFuture] = useState(true);
   const [selectedInstructions, setSelectedInstructions] = useState<string[]>([]);
@@ -408,10 +463,10 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   }, [celebrationOffer, addressDialogOpen, upiModalOpen]);
 
   const matchedPinZone = useMemo(
-    () => deliveryZones.find((z) => z.pincode === form.pincode.trim() && z.active) || null,
+    () => resolveActiveDeliveryZone(deliveryZones, form.pincode),
     [deliveryZones, form.pincode]
   );
-  const activeZone = matchedPinZone || deliveryZones[0];
+  const activeZone = matchedPinZone;
   const isPincodeServiceable = !validateIndianPincode(form.pincode) || Boolean(matchedPinZone);
   const storeCoords = useMemo(() => getStoreCoords(storeSettings), [storeSettings]);
   const formPinCoords = useMemo(() => getAddressCoords(form), [form]);
@@ -424,6 +479,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       storeSettings.deliveryRadiusKm > 0 &&
       formDistanceKm > storeSettings.deliveryRadiusKm
   );
+  const isFormPinFarAway = isFarFromStore(formDistanceKm, storeSettings.deliveryRadiusKm);
 
   const activeCalc = serverValidation?.calculation || cartSummary;
   const effectiveRiderTip = serverValidation ? serverValidation.riderTip : riderTip;
@@ -554,8 +610,9 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       : 0);
 
   const handleSelectSavedAddress = (addr: DeliveryAddress) => {
-    userEditedPincodeRef.current = true;
+    manualFieldsRef.current = { street: true, area: true, pincode: true };
     setForm({
+      ...(addr.id ? { id: addr.id } : {}),
       fullName: addr.fullName,
       phone: addr.phone,
       houseFlat: addr.houseFlat,
@@ -566,12 +623,33 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       landmark: addr.landmark || '',
       instructions: addr.instructions || '',
       label: addr.label || 'Home',
-      ...(addr.lat !== undefined ? { lat: addr.lat } : {}),
-      ...(addr.lng !== undefined ? { lng: addr.lng } : {}),
-      ...(addr.distanceKm !== undefined ? { distanceKm: addr.distanceKm } : {}),
-      ...(addr.locationSource ? { locationSource: addr.locationSource } : {}),
+      ...(addr.lat !== undefined && addr.lng !== undefined
+        ? {
+            lat: addr.lat,
+            lng: addr.lng,
+            ...(addr.distanceKm !== undefined ? { distanceKm: addr.distanceKm } : {}),
+            ...(addr.locationSource ? { locationSource: addr.locationSource } : {}),
+          }
+        : {}),
     });
-    setSelectedPincode(addr.pincode);
+    applyDeliverySelection({
+      pincode: addr.pincode,
+      addressId: addr.id || null,
+      location:
+        addr.lat !== undefined && addr.lng !== undefined
+          ? {
+              lat: addr.lat,
+              lng: addr.lng,
+              distanceKm: addr.distanceKm,
+              locationSource: addr.locationSource,
+              label: addr.label || 'Home',
+              street: addr.street,
+              area: addr.area,
+              city: addr.city,
+              pincode: addr.pincode,
+            }
+          : null,
+    });
     setFormError(null);
   };
 
@@ -637,7 +715,24 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       return;
     }
 
-    setSelectedPincode(form.pincode.trim());
+    const confirmedPinCoords = getAddressCoords(form);
+    applyDeliverySelection({
+      pincode: form.pincode.trim(),
+      addressId: form.id || null,
+      location: confirmedPinCoords
+        ? {
+            lat: confirmedPinCoords.lat,
+            lng: confirmedPinCoords.lng,
+            distanceKm: formDistanceKm ?? undefined,
+            locationSource: form.locationSource || 'map_pin',
+            label: form.label || 'Home',
+            street: form.street,
+            area: form.area,
+            city: form.city,
+            pincode: form.pincode.trim(),
+          }
+        : null,
+    });
     setValidatingServer(true);
     setPaymentIntent(null);
     setIdempotencySeed((n) => n + 1);
@@ -655,6 +750,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
           riderTip,
           deliveryDayIso: activeScheduleDay?.iso,
           deliverySlotId: activeScheduleSlot?.id,
+          ...(confirmedPinCoords ? { lat: confirmedPinCoords.lat, lng: confirmedPinCoords.lng } : {}),
         }),
       });
       const data = await parseApiJsonResponse<{
@@ -1813,15 +1909,19 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                         PIN {form.pincode} is outside our Kolhapur service zone ({supportedPincodes.join(', ')})
                       </p>
                     )}
-                    {isOutsideDeliveryRadius && (
+                    {(isOutsideDeliveryRadius || isFormPinFarAway) && (
                       <p
                         className={`text-[10.5px] font-bold ${
-                          storeSettings.enforceDeliveryRadius ? 'text-red-700' : 'text-amber-800'
+                          storeSettings.enforceDeliveryRadius || isFormPinFarAway
+                            ? 'text-red-700'
+                            : 'text-amber-800'
                         }`}
                       >
-                        {storeSettings.enforceDeliveryRadius
-                          ? `Pin is beyond our ${storeSettings.deliveryRadiusKm} km delivery radius.`
-                          : `Heads up: Pin looks beyond ${storeSettings.deliveryRadiusKm} km from our shop.`}
+                        {isFormPinFarAway
+                          ? `This pin looks very far from Kolhapur (~${formatDistanceLabel(formDistanceKm)}). Please double-check your pin.`
+                          : storeSettings.enforceDeliveryRadius
+                            ? `Pin is beyond our ${storeSettings.deliveryRadiusKm} km delivery radius.`
+                            : `Heads up: Pin looks beyond ${storeSettings.deliveryRadiusKm} km from our shop.`}
                       </p>
                     )}
                   </div>
@@ -2647,8 +2747,9 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
               <p className="text-[11px] font-bold text-neutral-500">Saved Addresses</p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {savedAddresses.map((addr) => {
-                  const selected =
-                    form.houseFlat === addr.houseFlat && form.pincode === addr.pincode;
+                  const selected = form.id
+                    ? form.id === addr.id
+                    : form.houseFlat === addr.houseFlat && form.pincode === addr.pincode;
                   return (
                     <button
                       key={addr.id}
@@ -2705,11 +2806,22 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                   storeCoords={storeCoords}
                   deliveryRadiusKm={storeSettings.deliveryRadiusKm}
                   heightClassName="h-48 sm:h-56"
+                  onClear={() => {
+                    setForm((f) => {
+                      const { lat: _l, lng: _g, distanceKm: _d, locationSource: _s, ...rest } = f;
+                      void _l;
+                      void _g;
+                      void _d;
+                      void _s;
+                      return rest;
+                    });
+                  }}
                   onChange={(coords, source: LocationSource) => {
                     const est = getAddressDistanceKm(
                       { lat: coords.lat, lng: coords.lng },
                       storeSettings
                     );
+                    manualFieldsRef.current = { street: false, area: false, pincode: false };
                     setForm((f) => ({
                       ...f,
                       lat: coords.lat,
@@ -2719,23 +2831,19 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                     }));
                   }}
                   onAddressDetected={(detected) => {
-                    setForm((f) => {
-                      const nextPin =
-                        detected.pincode && deliveryZones.some((z) => z.pincode === detected.pincode && z.active)
-                          ? detected.pincode
-                          : f.pincode;
-                      if (nextPin !== f.pincode) {
-                        userEditedPincodeRef.current = true;
-                        setSelectedPincode(nextPin);
-                      }
-                      return {
-                        ...f,
-                        street: f.street.trim() ? f.street : detected.street || f.street,
-                        area: f.area.trim() ? f.area : detected.area || f.area,
-                        city: detected.city || f.city || 'Kolhapur',
-                        pincode: nextPin,
-                      };
-                    });
+                    setForm((f) => ({
+                      ...f,
+                      street: manualFieldsRef.current.street
+                        ? f.street
+                        : detected.street || f.street,
+                      area: manualFieldsRef.current.area
+                        ? f.area
+                        : detected.area || f.area,
+                      city: detected.city || f.city || 'Kolhapur',
+                      pincode: manualFieldsRef.current.pincode
+                        ? f.pincode
+                        : detected.pincode || f.pincode,
+                    }));
                   }}
                 />
               </React.Suspense>
@@ -2824,7 +2932,10 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                   autoComplete="address-line2"
                   placeholder="Street / Lane *"
                   value={form.street}
-                  onChange={(e) => setForm((f) => ({ ...f, street: e.target.value }))}
+                  onChange={(e) => {
+                    manualFieldsRef.current.street = e.target.value.trim().length > 0;
+                    setForm((f) => ({ ...f, street: e.target.value }));
+                  }}
                   className="blinkit-input w-full rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] px-3 py-2.5"
                 />
               </div>
@@ -2839,7 +2950,10 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                   autoComplete="address-line3"
                   placeholder="Area / Peth (e.g. Shivaji Peth) *"
                   value={form.area}
-                  onChange={(e) => setForm((f) => ({ ...f, area: e.target.value }))}
+                  onChange={(e) => {
+                    manualFieldsRef.current.area = e.target.value.trim().length > 0;
+                    setForm((f) => ({ ...f, area: e.target.value }));
+                  }}
                   className="blinkit-input w-full rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] px-3 py-2.5"
                 />
               </div>
@@ -2887,10 +3001,11 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                   placeholder="PIN Code (e.g. 416012) *"
                   value={form.pincode}
                   onChange={(e) => {
-                    userEditedPincodeRef.current = true;
+                    const val = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    manualFieldsRef.current.pincode = val.length > 0;
                     setForm((f) => ({
                       ...f,
-                      pincode: e.target.value.replace(/\D/g, '').slice(0, 6),
+                      pincode: val,
                     }));
                   }}
                   className="blinkit-input w-full rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] px-3 py-2.5 font-mono-num"

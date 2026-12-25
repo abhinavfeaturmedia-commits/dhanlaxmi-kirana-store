@@ -23,6 +23,8 @@ import {
   formatDistanceLabel,
   getAddressDistanceKm,
   getStoreCoords,
+  isFarFromStore,
+  resolveActiveDeliveryZone,
 } from '../../utils/location';
 import { HomeView } from './HomeView';
 import { CategoryView } from './CategoryView';
@@ -97,8 +99,11 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
     deliveryZones,
     selectedPincode,
     selectedLocation,
+    selectedAddressId,
     setSelectedLocation,
     setSelectedPincode,
+    setSelectedAddressId,
+    applyDeliverySelection,
     cartSummary,
     categories,
     wishlistIds,
@@ -231,28 +236,47 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
         storeSettings
       )
     : null;
-  const matchedSavedAddr = savedAddresses.find(
-    (a) =>
-      (selectedLocation &&
-        a.lat !== undefined &&
-        a.lng !== undefined &&
-        Math.abs(a.lat - selectedLocation.lat) < 0.0005 &&
-        Math.abs(a.lng - selectedLocation.lng) < 0.0005) ||
-      a.pincode === selectedPincode
+  const activePinCode = (selectedLocation?.pincode || selectedPincode || '').trim();
+  const matchedActiveZone = resolveActiveDeliveryZone(deliveryZones, activePinCode);
+  const isUnserviceableSelectedPin = Boolean(
+    /^[1-9][0-9]{5}$/.test(activePinCode) && !matchedActiveZone
   );
+  const isSelectedPinOutsideRadius = Boolean(
+    pinnedDistanceKm !== null &&
+      storeSettings.deliveryRadiusKm > 0 &&
+      pinnedDistanceKm > storeSettings.deliveryRadiusKm
+  );
+  const isSelectedPinFarAway = isFarFromStore(pinnedDistanceKm, storeSettings.deliveryRadiusKm);
+  const matchedSavedAddr =
+    (selectedAddressId ? savedAddresses.find((a) => a.id === selectedAddressId) : undefined) ||
+    (selectedLocation
+      ? savedAddresses.find(
+          (a) =>
+            a.lat !== undefined &&
+            a.lng !== undefined &&
+            Math.abs(a.lat - selectedLocation.lat) < 0.0002 &&
+            Math.abs(a.lng - selectedLocation.lng) < 0.0002
+        )
+      : undefined);
   const deliveryLocationLabel = selectedLocation
     ? (selectedLocation.label || matchedSavedAddr?.label || 'PINNED').toUpperCase()
     : matchedSavedAddr?.label?.toUpperCase() || 'DELIVER TO';
   const deliveryLocationSummary = selectedLocation
     ? [
-        selectedLocation.area || selectedLocation.street || `${selectedLocation.lat.toFixed(4)}, ${selectedLocation.lng.toFixed(4)}`,
+        selectedLocation.area ||
+          selectedLocation.street ||
+          matchedSavedAddr?.area ||
+          `${selectedLocation.lat.toFixed(4)}, ${selectedLocation.lng.toFixed(4)}`,
         pinnedDistanceKm !== null ? `~${formatDistanceLabel(pinnedDistanceKm)}` : '',
+        isUnserviceableSelectedPin ? `PIN ${activePinCode} outside zone` : '',
       ]
         .filter(Boolean)
         .join(' · ')
     : matchedSavedAddr
       ? `${matchedSavedAddr.area} (${matchedSavedAddr.pincode})`
-      : 'Tap to pin your exact location on map';
+      : isUnserviceableSelectedPin
+        ? `PIN ${activePinCode} (outside delivery zone)`
+        : 'Tap to pin your exact location on map';
 
   const handleOpenCategory = (catId: string) => {
     setSelectedCategoryIdState(catId);
@@ -343,9 +367,23 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   </span>
                 </span>
                 <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-neutral-900 max-w-full">
-                  <MapPin className="w-3.5 h-3.5 text-[#0C831F] shrink-0" />
+                  <MapPin
+                    className={`w-3.5 h-3.5 shrink-0 ${
+                      isUnserviceableSelectedPin || isSelectedPinFarAway
+                        ? 'text-red-700'
+                        : isSelectedPinOutsideRadius
+                          ? 'text-amber-700'
+                          : 'text-[#0C831F]'
+                    }`}
+                  />
                   <span className="font-extrabold">{deliveryLocationLabel}</span>
-                  <span className="text-neutral-700 truncate">
+                  <span
+                    className={`truncate ${
+                      isUnserviceableSelectedPin || isSelectedPinFarAway
+                        ? 'text-red-800 font-semibold'
+                        : 'text-neutral-700'
+                    }`}
+                  >
                     - {deliveryLocationSummary}
                   </span>
                   <ChevronDown
@@ -411,77 +449,108 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   deliveryRadiusKm={storeSettings.deliveryRadiusKm}
                   heightClassName="h-48 sm:h-56"
                   title="Drop Your Delivery Pin"
-                  subtitle="Tap Use My Location or slide the green pin straight onto your gate."
+                  subtitle="Search your Kolhapur area, tap Use My Location, or slide the green pin onto your gate."
                   gpsButtonLabel="Use My Location"
                   ariaLabel="Choose your delivery location pin on map"
+                  onClear={() => {
+                    applyDeliverySelection({
+                      location: null,
+                      addressId: null,
+                    });
+                  }}
                   onChange={(coords, source: LocationSource) => {
                     const est = getAddressDistanceKm(
                       { lat: coords.lat, lng: coords.lng },
                       storeSettings
                     );
-                    setSelectedLocation((prev) => ({
-                      ...(prev || {}),
+                    // Fresh pin always clears old street/area/pincode/addressId so locations never mix!
+                    setSelectedAddressId(null);
+                    setSelectedLocation({
                       lat: coords.lat,
                       lng: coords.lng,
                       distanceKm: est ?? undefined,
                       locationSource: source,
                       label: 'PINNED',
-                    }));
+                    });
                   }}
                   onAddressDetected={(detected) => {
-                    const serviceablePin =
-                      detected.pincode &&
-                      deliveryZones.some((z) => z.pincode === detected.pincode && z.active)
-                        ? detected.pincode
-                        : undefined;
                     setSelectedLocation((prev) =>
                       prev
                         ? {
                             ...prev,
-                            street: detected.street || prev.street,
-                            area: detected.area || prev.area,
-                            city: detected.city || prev.city,
-                            ...(serviceablePin ? { pincode: serviceablePin } : {}),
+                            street: detected.street || '',
+                            area: detected.area || '',
+                            city: detected.city || 'Kolhapur',
+                            ...(detected.pincode ? { pincode: detected.pincode } : {}),
                           }
                         : prev
                     );
+                    if (detected.pincode && /^[1-9][0-9]{5}$/.test(detected.pincode)) {
+                      setSelectedPincode(detected.pincode);
+                    }
                   }}
                 />
               </React.Suspense>
+
+              {(isUnserviceableSelectedPin || isSelectedPinOutsideRadius || isSelectedPinFarAway) && (
+                <div
+                  role="alert"
+                  className={`rounded-xl border px-3 py-2 text-[11px] font-bold leading-snug ${
+                    isUnserviceableSelectedPin || isSelectedPinFarAway
+                      ? 'bg-red-50 border-red-200 text-red-800'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  {isSelectedPinFarAway
+                    ? `This pin looks very far from Kolhapur (~${formatDistanceLabel(pinnedDistanceKm)}). Search your area above or drag the pin back.`
+                    : isUnserviceableSelectedPin
+                      ? `We don't deliver to PIN ${activePinCode} yet. Active Kolhapur PINs: ${deliveryZones.filter((z) => z.active).map((z) => z.pincode).join(', ')}.`
+                      : `Heads up: This pin is ~${formatDistanceLabel(pinnedDistanceKm)} away, beyond our ${storeSettings.deliveryRadiusKm} km radius.`}
+                </div>
+              )}
 
               {savedAddresses.length > 0 && (
                 <div className="space-y-1.5">
                   <p className="text-[11px] font-extrabold text-neutral-800">Saved Addresses</p>
                   <div className="flex flex-wrap gap-2">
-                    {savedAddresses.map((addr) => (
-                      <button
-                        key={addr.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedPincode(addr.pincode);
-                          if (addr.lat !== undefined && addr.lng !== undefined) {
-                            setSelectedLocation({
-                              lat: addr.lat,
-                              lng: addr.lng,
-                              distanceKm: addr.distanceKm,
-                              locationSource: addr.locationSource,
-                              label: addr.label || 'Home',
-                              street: addr.street,
-                              area: addr.area,
-                              city: addr.city,
+                    {savedAddresses.map((addr) => {
+                      const isActive = matchedSavedAddr?.id === addr.id;
+                      return (
+                        <button
+                          key={addr.id}
+                          type="button"
+                          onClick={() => {
+                            applyDeliverySelection({
                               pincode: addr.pincode,
+                              addressId: addr.id,
+                              location:
+                                addr.lat !== undefined && addr.lng !== undefined
+                                  ? {
+                                      lat: addr.lat,
+                                      lng: addr.lng,
+                                      distanceKm: addr.distanceKm,
+                                      locationSource: addr.locationSource,
+                                      label: addr.label || 'Home',
+                                      street: addr.street,
+                                      area: addr.area,
+                                      city: addr.city,
+                                      pincode: addr.pincode,
+                                    }
+                                  : null,
                             });
-                          } else {
-                            setSelectedLocation(null);
-                          }
-                          setShowLocationPicker(false);
-                          showToast(`Delivering to ${addr.label || 'Home'} — ${addr.area}`);
-                        }}
-                        className="rounded-full px-3 py-1.5 text-xs font-bold border bg-white border-black/[0.1] text-neutral-800 hover:border-[#0C831F] cursor-pointer"
-                      >
-                        {addr.label || 'Home'} · {addr.area}
-                      </button>
-                    ))}
+                            setShowLocationPicker(false);
+                            showToast(`Delivering to ${addr.label || 'Home'} — ${addr.area}`);
+                          }}
+                          className={`rounded-full px-3 py-1.5 text-xs font-bold border cursor-pointer ${
+                            isActive
+                              ? 'bg-[#F0F9F1] border-[#0C831F] text-[#0C831F]'
+                              : 'bg-white border-black/[0.1] text-neutral-800 hover:border-[#0C831F]'
+                          }`}
+                        >
+                          {addr.label || 'Home'} · {addr.area}
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -489,7 +558,18 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
               <div className="flex items-center justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setShowLocationPicker(false)}
+                  onClick={() => {
+                    setShowLocationPicker(false);
+                    if (isSelectedPinFarAway || isUnserviceableSelectedPin) {
+                      showToast(
+                        `Location saved — please double-check PIN (${activePinCode}) before ordering.`
+                      );
+                    } else if (selectedLocation) {
+                      showToast(
+                        `Location pinned: ${selectedLocation.area || selectedLocation.street || 'Exact map pin'}`
+                      );
+                    }
+                  }}
                   className="rounded-full bg-[#0C831F] px-4 py-1.5 text-xs font-extrabold text-white hover:bg-[#0A6B19] cursor-pointer"
                 >
                   Confirm Location

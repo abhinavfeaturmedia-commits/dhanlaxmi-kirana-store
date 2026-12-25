@@ -1,24 +1,40 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { AlertCircle, CheckCircle2, Crosshair, Loader2, MapPin, RotateCcw } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Crosshair,
+  Loader2,
+  MapPin,
+  RotateCcw,
+  Search,
+  Trash2,
+  WifiOff,
+  X,
+} from 'lucide-react';
 import type { LocationSource } from '../../types/commerce';
 import {
   DEFAULT_STORE_COORDS,
   calculateDistanceKm,
   formatDistanceLabel,
+  isFarFromStore,
   reverseGeocodeNominatim,
   sanitizeCoords,
+  searchLocationsNominatim,
   type LatLng,
+  type LocationSearchResult,
   type ReverseGeocodeResult,
 } from '../../utils/location';
 
 export interface LocationPinPickerProps {
   /** Current pinned coordinates (null/undefined before customer drops a pin). */
   value: LatLng | null;
-  /** Called whenever user clicks the map, drags the pin, or taps Use My Current Location. */
+  /** Called whenever user clicks the map, drags the pin, picks a search result, or taps Use My Location. */
   onChange: (coords: LatLng, source: LocationSource) => void;
-  /** Optional reverse-geocoded address callback (called politely after drag/click/GPS). */
+  /** Optional callback to clear an accidental pin. */
+  onClear?: () => void;
+  /** Optional reverse-geocoded address callback (called politely after drag/click/GPS/search). */
   onAddressDetected?: (detected: ReverseGeocodeResult) => void;
   /** Store pin used to measure distance and optionally display the shop marker + radius ring. */
   storeCoords?: LatLng;
@@ -26,6 +42,8 @@ export interface LocationPinPickerProps {
   deliveryRadiusKm?: number;
   /** Show shop pin + radius circle + distance readout (true for customer, false when picking the shop itself). */
   showStoreReference?: boolean;
+  /** Show free OpenStreetMap area/road/PIN search box above the map. */
+  showSearch?: boolean;
   /** Visual height class for the map container. */
   heightClassName?: string;
   /** Friendly heading text above the map. */
@@ -75,13 +93,15 @@ const STORE_MARKER_HTML = `
 export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
   value,
   onChange,
+  onClear,
   onAddressDetected,
   storeCoords = DEFAULT_STORE_COORDS,
   deliveryRadiusKm = 5,
   showStoreReference = true,
+  showSearch = true,
   heightClassName = 'h-56 sm:h-64',
   title = 'Pin Your Exact Gate on Map',
-  subtitle = 'Tap "Use My Location" or slide the green pin straight onto your gate.',
+  subtitle = 'Search your area, tap "Use My Location", or slide the green pin onto your gate.',
   gpsButtonLabel = 'Use My Location',
   ariaLabel = 'Interactive delivery location map',
 }) => {
@@ -90,6 +110,11 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
   const markerRef = useRef<L.Marker | null>(null);
   const storeLayerRef = useRef<L.LayerGroup | null>(null);
   const reverseAbortRef = useRef<AbortController | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef(true);
+  const lastInternalPinRef = useRef<LatLng | null>(null);
+  const tileErrorCountRef = useRef(0);
+  const tileLoadedRef = useRef(false);
   const onChangeRef = useRef(onChange);
   const onAddressDetectedRef = useRef(onAddressDetected);
 
@@ -101,6 +126,12 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
   const [statusMessage, setStatusMessage] = useState<string>('');
   const [errorMessage, setErrorMessage] = useState<string>('');
   const [gpsAccuracyMeters, setGpsAccuracyMeters] = useState<number | null>(null);
+  const [tilesOffline, setTilesOffline] = useState(false);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searching, setSearching] = useState(false);
+  const [searchResults, setSearchResults] = useState<LocationSearchResult[]>([]);
+  const [searchNotice, setSearchNotice] = useState('');
 
   const safeValue = useMemo(
     () => (value ? sanitizeCoords(value.lat, value.lng) : null),
@@ -120,6 +151,9 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
     distanceInfo &&
       deliveryRadiusKm > 0 &&
       distanceInfo.estimatedRoadKm > deliveryRadiusKm
+  );
+  const isFarAway = Boolean(
+    distanceInfo && isFarFromStore(distanceInfo.estimatedRoadKm, deliveryRadiusKm)
   );
 
   const pinIcon = useMemo(
@@ -144,6 +178,13 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
     []
   );
 
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   const runReverseLookup = useCallback(async (lat: number, lng: number) => {
     if (!onAddressDetectedRef.current) return;
     reverseAbortRef.current?.abort();
@@ -152,30 +193,45 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
     setLookingUpAddress(true);
     try {
       const detected = await reverseGeocodeNominatim(lat, lng, controller.signal);
-      if (controller.signal.aborted) return;
+      if (controller.signal.aborted || !isMountedRef.current) return;
       if (detected) {
         onAddressDetectedRef.current?.(detected);
         const areaPreview = detected.area || detected.street || detected.city;
         if (areaPreview) {
-          setStatusMessage(`Detected near ${areaPreview}. Please check House/Flat & Landmark.`);
+          setStatusMessage(`Detected near ${areaPreview}. Please verify House/Flat & Landmark.`);
+        } else {
+          setStatusMessage('Pin saved. Please type your House/Flat & Area below.');
         }
+      } else {
+        setStatusMessage('Pin saved! Could not auto-fetch street name — please enter your address below.');
       }
     } finally {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted && isMountedRef.current) {
         setLookingUpAddress(false);
       }
     }
   }, []);
 
   const commitPin = useCallback(
-    (lat: number, lng: number, source: LocationSource, centerMap = false) => {
+    (
+      lat: number,
+      lng: number,
+      source: LocationSource,
+      options?: { centerMap?: boolean; zoom?: number; skipReverse?: boolean }
+    ) => {
       const clean = sanitizeCoords(lat, lng);
-      if (!clean) return;
+      if (!clean) {
+        setErrorMessage('Invalid map coordinates received. Please tap a spot in Kolhapur.');
+        return;
+      }
       setErrorMessage('');
+      setSearchNotice('');
       if (source !== 'gps') {
         setGpsAccuracyMeters(null);
       }
+      lastInternalPinRef.current = clean;
       onChangeRef.current(clean, source);
+
       if (markerRef.current) {
         markerRef.current.setLatLng([clean.lat, clean.lng]);
       } else if (mapRef.current) {
@@ -185,16 +241,20 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
         }).addTo(mapRef.current);
         m.on('dragend', () => {
           const pos = m.getLatLng();
-          commitPin(pos.lat, pos.lng, 'map_pin', false);
+          commitPin(pos.lat, pos.lng, 'map_pin', { centerMap: false });
         });
         markerRef.current = m;
       }
-      if (centerMap && mapRef.current) {
-        mapRef.current.setView([clean.lat, clean.lng], Math.max(mapRef.current.getZoom(), 16), {
-          animate: true,
-        });
+      if (options?.centerMap && mapRef.current) {
+        const targetZoom = options.zoom ?? Math.max(mapRef.current.getZoom(), 16);
+        mapRef.current.setView([clean.lat, clean.lng], targetZoom, { animate: true });
       }
-      void runReverseLookup(clean.lat, clean.lng);
+      if (!options?.skipReverse) {
+        void runReverseLookup(clean.lat, clean.lng);
+      } else {
+        reverseAbortRef.current?.abort();
+        setLookingUpAddress(false);
+      }
     },
     [pinIcon, runReverseLookup]
   );
@@ -212,10 +272,22 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
       scrollWheelZoom: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap',
     }).addTo(map);
+
+    tileLayer.on('tileload', () => {
+      tileLoadedRef.current = true;
+      tileErrorCountRef.current = 0;
+      if (isMountedRef.current) setTilesOffline(false);
+    });
+    tileLayer.on('tileerror', () => {
+      tileErrorCountRef.current += 1;
+      if (!tileLoadedRef.current && tileErrorCountRef.current >= 3 && isMountedRef.current) {
+        setTilesOffline(true);
+      }
+    });
 
     storeLayerRef.current = L.layerGroup().addTo(map);
 
@@ -226,29 +298,35 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
       }).addTo(map);
       marker.on('dragend', () => {
         const pos = marker.getLatLng();
-        commitPin(pos.lat, pos.lng, 'map_pin', false);
+        commitPin(pos.lat, pos.lng, 'map_pin', { centerMap: false });
       });
       markerRef.current = marker;
     }
 
     map.on('click', (e: L.LeafletMouseEvent) => {
-      commitPin(e.latlng.lat, e.latlng.lng, 'map_pin', false);
+      commitPin(e.latlng.lat, e.latlng.lng, 'map_pin', { centerMap: false });
     });
 
     mapRef.current = map;
 
-    // Crucial inside <dialog> sheets and tabs: re-measure once layout settles
+    // Crucial inside <dialog> sheets and animated panels: re-measure as layout settles
     const invalidate = () => {
       map.invalidateSize({ animate: false });
     };
-    const timer = window.setTimeout(invalidate, 150);
+    map.whenReady(() => {
+      window.requestAnimationFrame(invalidate);
+    });
+    const timer1 = window.setTimeout(invalidate, 150);
+    const timer2 = window.setTimeout(invalidate, 380);
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(invalidate) : null;
     ro?.observe(el);
 
     return () => {
-      window.clearTimeout(timer);
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
       ro?.disconnect();
       reverseAbortRef.current?.abort();
+      searchAbortRef.current?.abort();
       map.remove();
       mapRef.current = null;
       markerRef.current = null;
@@ -258,21 +336,36 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Keep external value changes synced to the marker
+  // Keep external value changes synced to the marker AND pan smoothly when changed externally
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
     if (!safeValue) {
+      lastInternalPinRef.current = null;
       if (markerRef.current) {
         markerRef.current.remove();
         markerRef.current = null;
       }
       return;
     }
+
+    const wasInternal =
+      lastInternalPinRef.current &&
+      Math.abs(lastInternalPinRef.current.lat - safeValue.lat) <= 1e-6 &&
+      Math.abs(lastInternalPinRef.current.lng - safeValue.lng) <= 1e-6;
+
     if (markerRef.current) {
       const current = markerRef.current.getLatLng();
-      if (Math.abs(current.lat - safeValue.lat) > 1e-6 || Math.abs(current.lng - safeValue.lng) > 1e-6) {
+      const moved =
+        Math.abs(current.lat - safeValue.lat) > 1e-6 ||
+        Math.abs(current.lng - safeValue.lng) > 1e-6;
+      if (moved) {
         markerRef.current.setLatLng([safeValue.lat, safeValue.lng]);
+        if (!wasInternal) {
+          map.setView([safeValue.lat, safeValue.lng], Math.max(map.getZoom(), 15), {
+            animate: true,
+          });
+        }
       }
     } else {
       const marker = L.marker([safeValue.lat, safeValue.lng], {
@@ -281,9 +374,14 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
       }).addTo(map);
       marker.on('dragend', () => {
         const pos = marker.getLatLng();
-        commitPin(pos.lat, pos.lng, 'map_pin', false);
+        commitPin(pos.lat, pos.lng, 'map_pin', { centerMap: false });
       });
       markerRef.current = marker;
+      if (!wasInternal) {
+        map.setView([safeValue.lat, safeValue.lng], Math.max(map.getZoom(), 15), {
+          animate: true,
+        });
+      }
     }
   }, [safeValue, pinIcon, commitPin]);
 
@@ -295,7 +393,6 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
     if (!showStoreReference) return;
 
     if (deliveryRadiusKm > 0) {
-      // Approximate visual ring in straight-line meters matching our 1.3x scooter road estimate
       const visualRadiusMeters = Math.round((deliveryRadiusKm / 1.3) * 1000);
       L.circle([safeStore.lat, safeStore.lng], {
         radius: visualRadiusMeters,
@@ -315,37 +412,117 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
 
   const handleUseCurrentLocation = () => {
     setErrorMessage('');
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setErrorMessage(
+        'GPS requires a secure HTTPS link on phones. Search your area above or tap your house on the map.'
+      );
+      return;
+    }
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setErrorMessage('Your browser does not support GPS location. Please tap your house on the map.');
+      setErrorMessage('Your browser does not support GPS location. Search your area or tap the map.');
       return;
     }
     setLocatingGps(true);
     setStatusMessage('Asking your device for GPS location...');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
+        if (!isMountedRef.current) return;
         setLocatingGps(false);
+        const clean = sanitizeCoords(pos.coords.latitude, pos.coords.longitude);
+        if (!clean) {
+          setStatusMessage('');
+          setErrorMessage('Your device returned an invalid GPS spot. Please search or tap your house on the map.');
+          return;
+        }
         const accuracy = Math.round(pos.coords.accuracy || 0);
         setGpsAccuracyMeters(accuracy > 0 ? accuracy : null);
-        commitPin(pos.coords.latitude, pos.coords.longitude, 'gps', true);
-        setStatusMessage(
-          accuracy > 40
-            ? `GPS spot found (±${accuracy} m). Slide the pin slightly if your gate is nearby.`
-            : `GPS spot locked accurately${accuracy > 0 ? ` (±${accuracy} m)` : ''}.`
-        );
+        commitPin(clean.lat, clean.lng, 'gps', { centerMap: true, zoom: accuracy > 150 ? 15 : 17 });
+        if (accuracy > 150) {
+          setStatusMessage(
+            `Rough area fix found (±${accuracy} m). Search your street or drag the pin onto your gate.`
+          );
+        } else if (accuracy > 40) {
+          setStatusMessage(
+            `GPS spot found (±${accuracy} m). Slide the pin slightly if your gate is nearby.`
+          );
+        } else {
+          setStatusMessage(
+            `GPS spot locked accurately${accuracy > 0 ? ` (±${accuracy} m)` : ''}.`
+          );
+        }
       },
       (err) => {
+        if (!isMountedRef.current) return;
         setLocatingGps(false);
         setStatusMessage('');
         if (err.code === err.PERMISSION_DENIED) {
-          setErrorMessage('Location permission was denied. You can still tap or drag the pin on the map.');
+          setErrorMessage(
+            'Location permission was blocked. Enable it in browser settings, search your area above, or tap the map.'
+          );
         } else if (err.code === err.TIMEOUT) {
-          setErrorMessage('GPS took too long. Move near a window or tap your house directly on the map.');
+          setErrorMessage(
+            'GPS took too long. Search your area above, move near a window, or tap directly on the map.'
+          );
         } else {
-          setErrorMessage('Could not read GPS location right now. Please tap your spot on the map.');
+          setErrorMessage('Could not read GPS location right now. Please search your area or tap the map.');
         }
       },
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 15000 }
     );
+  };
+
+  const handleSearch = async () => {
+    const q = searchQuery.trim();
+    if (q.length < 2) {
+      setSearchNotice('Type at least 2 letters (e.g. Rajarampuri, Rankala, 416001).');
+      setSearchResults([]);
+      return;
+    }
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    setSearching(true);
+    setSearchNotice('');
+    setErrorMessage('');
+    try {
+      const results = await searchLocationsNominatim(q, controller.signal);
+      if (controller.signal.aborted || !isMountedRef.current) return;
+      setSearchResults(results);
+      if (results.length === 0) {
+        setSearchNotice('No places found. Try a nearby landmark, Peth name, or 6-digit PIN.');
+      }
+    } finally {
+      if (!controller.signal.aborted && isMountedRef.current) {
+        setSearching(false);
+      }
+    }
+  };
+
+  const handlePickSearchResult = (place: LocationSearchResult) => {
+    setSearchResults([]);
+    setSearchQuery(place.title);
+    setSearchNotice('');
+    commitPin(place.lat, place.lng, 'map_pin', {
+      centerMap: true,
+      zoom: 17,
+      skipReverse: true,
+    });
+    onAddressDetectedRef.current?.(place.address);
+    setStatusMessage(`Pinned near ${place.title}. Drag the green pin onto your exact gate.`);
+  };
+
+  const handleClearPin = () => {
+    reverseAbortRef.current?.abort();
+    setLookingUpAddress(false);
+    setGpsAccuracyMeters(null);
+    setErrorMessage('');
+    setStatusMessage('Pin cleared. Tap the map, search, or use GPS to set a new spot.');
+    lastInternalPinRef.current = null;
+    if (markerRef.current) {
+      markerRef.current.remove();
+      markerRef.current = null;
+    }
+    onClear?.();
   };
 
   const handleRecenter = () => {
@@ -366,10 +543,22 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
           <p className="text-[11px] text-neutral-600 mt-0.5 leading-snug">{subtitle}</p>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {onClear && safeValue && (
+            <button
+              type="button"
+              onClick={handleClearPin}
+              aria-label="Clear dropped pin"
+              title="Clear pin"
+              className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white border border-[#DCE1EA] text-neutral-600 hover:text-red-600 hover:border-red-200 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={handleRecenter}
             aria-label="Center map"
+            title="Center map"
             className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-white border border-[#DCE1EA] text-neutral-700 hover:bg-neutral-100 cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
@@ -390,12 +579,107 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
         </div>
       </div>
 
-      <div
-        ref={containerRef}
-        role="region"
-        aria-label={ariaLabel}
-        className={`relative w-full ${heightClassName} rounded-xl overflow-hidden border border-[#DCE1EA] bg-[#EEF2F6] z-0`}
-      />
+      {/* Free OpenStreetMap Place / Area / PIN Search (uses role="search" div to stay safe inside parent <form>s) */}
+      {showSearch && (
+        <div className="space-y-1.5">
+          <div role="search" aria-label="Search Kolhapur area or landmark" className="flex items-center gap-1.5">
+            <div className="relative flex-1 min-w-0">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="search"
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  if (!e.target.value.trim()) {
+                    setSearchResults([]);
+                    setSearchNotice('');
+                  }
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    void handleSearch();
+                  }
+                }}
+                placeholder="Search area, road, landmark or PIN (e.g. Rajarampuri)"
+                aria-label="Search area, road, landmark or PIN"
+                className="w-full h-9 rounded-lg border border-[#DCE1EA] bg-white pl-8 pr-8 text-[11px] sm:text-xs font-medium text-neutral-900 placeholder:text-neutral-400 focus:border-[#0C831F] focus:outline-none"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear location search"
+                  onClick={() => {
+                    setSearchQuery('');
+                    setSearchResults([]);
+                    setSearchNotice('');
+                  }}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full hover:bg-neutral-100 flex items-center justify-center text-neutral-500 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={searching}
+              onClick={() => void handleSearch()}
+              className="h-9 rounded-lg border border-[#0C831F]/35 bg-white px-3 text-[11px] font-extrabold text-[#0C831F] hover:bg-[#F0F9F1] shrink-0 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
+            >
+              {searching ? <Loader2 className="w-3 h-3 animate-spin" /> : null}
+              <span>{searching ? 'Searching' : 'Find'}</span>
+            </button>
+          </div>
+
+          {searchResults.length > 0 && (
+            <ul
+              role="listbox"
+              aria-label="Matching places"
+              className="rounded-xl border border-[#DCE1EA] bg-white divide-y divide-[#F1F3F7] max-h-44 overflow-y-auto shadow-sm"
+            >
+              {searchResults.map((place, idx) => (
+                <li key={`${place.lat}-${place.lng}-${idx}`}>
+                  <button
+                    type="button"
+                    onClick={() => handlePickSearchResult(place)}
+                    className="w-full px-3 py-2 text-left hover:bg-[#F0F9F1] flex items-start gap-2 cursor-pointer"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-[#0C831F] mt-0.5 shrink-0" />
+                    <span className="min-w-0">
+                      <span className="block text-xs font-bold text-neutral-900 truncate">
+                        {place.title}
+                      </span>
+                      <span className="block text-[10.5px] text-neutral-500 truncate">
+                        {place.subtitle || place.displayName}
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {searchNotice && (
+            <p className="text-[10.5px] font-semibold text-neutral-600">{searchNotice}</p>
+          )}
+        </div>
+      )}
+
+      <div className="relative">
+        <div
+          ref={containerRef}
+          role="region"
+          aria-label={ariaLabel}
+          className={`relative w-full ${heightClassName} rounded-xl overflow-hidden border border-[#DCE1EA] bg-[#EEF2F6] z-0`}
+        />
+        {tilesOffline && (
+          <div className="mt-1.5 rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-[11px] font-semibold text-amber-900 flex items-center gap-1.5">
+            <WifiOff className="w-3.5 h-3.5 shrink-0" />
+            <span>Map tiles could not load right now (check internet). You can still use GPS or type your address below.</span>
+          </div>
+        )}
+      </div>
 
       {/* Distance, accuracy & coordinates readout */}
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
@@ -406,11 +690,17 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
             </span>
           ) : (
             <span className="text-neutral-500 font-semibold">
-              No pin dropped yet — tap anywhere on the map.
+              No pin dropped yet — tap the map, search, or use GPS.
             </span>
           )}
           {gpsAccuracyMeters !== null && (
-            <span className="rounded-full bg-blue-50 border border-blue-200 px-2 py-0.5 font-bold text-blue-700">
+            <span
+              className={`rounded-full px-2 py-0.5 font-bold border ${
+                gpsAccuracyMeters > 150
+                  ? 'bg-amber-50 border-amber-200 text-amber-800'
+                  : 'bg-blue-50 border-blue-200 text-blue-700'
+              }`}
+            >
               ±{gpsAccuracyMeters} m GPS
             </span>
           )}
@@ -425,19 +715,25 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
         {distanceInfo && (
           <span
             className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-extrabold border ${
-              isOutsideRadius
-                ? 'bg-amber-50 border-amber-300 text-amber-900'
-                : 'bg-[#F0F9F1] border-[#0C831F]/30 text-[#0C831F]'
+              isFarAway
+                ? 'bg-red-50 border-red-200 text-red-700'
+                : isOutsideRadius
+                  ? 'bg-amber-50 border-amber-300 text-amber-900'
+                  : 'bg-[#F0F9F1] border-[#0C831F]/30 text-[#0C831F]'
             }`}
           >
-            {isOutsideRadius ? (
+            {isFarAway || isOutsideRadius ? (
               <AlertCircle className="w-3 h-3 shrink-0" />
             ) : (
               <CheckCircle2 className="w-3 h-3 shrink-0" />
             )}
             <span>
               ~{formatDistanceLabel(distanceInfo.estimatedRoadKm)} from store
-              {isOutsideRadius ? ` (beyond ${deliveryRadiusKm} km)` : ''}
+              {isFarAway
+                ? ' (far from Kolhapur!)'
+                : isOutsideRadius
+                  ? ` (beyond ${deliveryRadiusKm} km)`
+                  : ''}
             </span>
           </span>
         )}

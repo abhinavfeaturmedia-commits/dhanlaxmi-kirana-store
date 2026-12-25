@@ -381,6 +381,8 @@ export class TursoStoreService extends TursoCatalogRepo {
     riderTip?: number;
     deliveryDayIso?: string;
     deliverySlotId?: string;
+    lat?: unknown;
+    lng?: unknown;
     customerIdentity?: { uid?: string | null; phone?: string | null };
   }): Promise<{
     valid: boolean;
@@ -391,6 +393,8 @@ export class TursoStoreService extends TursoCatalogRepo {
     riderTip?: number;
     payableTotal?: number;
     deliverySlotLabel?: string;
+    distanceKm?: number;
+    isOutsideRadius?: boolean;
   }> {
     await ensureDatabaseReady(this.db);
     if (!Array.isArray(params.cartItems) || params.cartItems.length === 0) {
@@ -429,6 +433,25 @@ export class TursoStoreService extends TursoCatalogRepo {
           .filter((z) => z.active)
           .map((z) => z.pincode)
           .join(', ')}.`,
+      };
+    }
+
+    const cleanPinCoords = sanitizeCoords(params.lat, params.lng);
+    const distanceKm = cleanPinCoords
+      ? calculateDistanceKm(getStoreCoords(activeSettings), cleanPinCoords).estimatedRoadKm
+      : undefined;
+    const isOutsideRadius =
+      distanceKm !== undefined &&
+      activeSettings.deliveryRadiusKm > 0 &&
+      distanceKm > activeSettings.deliveryRadiusKm;
+
+    if (activeSettings.enforceDeliveryRadius && isOutsideRadius && distanceKm !== undefined) {
+      return {
+        valid: false,
+        statusCode: 400,
+        error: `This pinned spot is about ${distanceKm.toFixed(1)} km away, beyond our ${activeSettings.deliveryRadiusKm} km delivery radius.`,
+        distanceKm,
+        isOutsideRadius: true,
       };
     }
 
@@ -529,6 +552,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       riderTip,
       payableTotal,
       deliverySlotLabel: resolvedSlotLabel,
+      ...(distanceKm !== undefined ? { distanceKm, isOutsideRadius } : {}),
     };
   }
 
@@ -546,6 +570,8 @@ export class TursoStoreService extends TursoCatalogRepo {
     pincode?: string;
     couponCode?: string;
     riderTip?: number;
+    lat?: unknown;
+    lng?: unknown;
     customerIdentity?: { uid?: string | null; phone?: string | null };
     driverSession?: VerifiedDriverSession | null;
     orderId?: string;
@@ -584,6 +610,8 @@ export class TursoStoreService extends TursoCatalogRepo {
         pincode: params.pincode,
         couponCode: params.couponCode,
         riderTip: params.riderTip,
+        lat: params.lat,
+        lng: params.lng,
         customerIdentity: params.customerIdentity,
       });
       if (!check.valid || check.payableTotal === undefined) {
@@ -1049,6 +1077,8 @@ export class TursoStoreService extends TursoCatalogRepo {
       riderTip: params.riderTip,
       deliveryDayIso: params.deliveryDayIso,
       deliverySlotId: params.deliverySlotId,
+      lat: params.deliveryAddress?.lat,
+      lng: params.deliveryAddress?.lng,
       customerIdentity: params.customerIdentity,
     });
     if (!validation.valid || !validation.calculation) {
@@ -1899,13 +1929,22 @@ export class TursoStoreService extends TursoCatalogRepo {
     const res = await this.db.execute({ sql: `SELECT * FROM orders WHERE id = ? LIMIT 1`, args: [orderId] });
     if (res.rows.length === 0) return { ok: false, statusCode: 404, error: 'Order not found.' };
     const target = rowToOrder(res.rows[0]);
+    const activeSettings = await this.getStoreSettings();
     const now = new Date().toISOString();
-    const cleanPhone = normalizeIndianPhone(address.phone);
+    const cleanPhone = normalizeIndianPhone(address.phone || target.customerPhone);
+    const sanitizedAddress = sanitizeAndComputeOrderAddress(
+      {
+        ...address,
+        phone: cleanPhone,
+        pincode: String(address.pincode || '').trim(),
+      },
+      activeSettings
+    );
     const nextOrder: Order = {
       ...target,
-      customerName: address.fullName,
+      customerName: String(address.fullName || target.customerName).trim(),
       customerPhone: cleanPhone,
-      deliveryAddress: address,
+      deliveryAddress: sanitizedAddress,
       updatedAt: now,
     };
     const tx = await this.db.transaction('write');
@@ -1915,7 +1954,7 @@ export class TursoStoreService extends TursoCatalogRepo {
         args: [
           nextOrder.customerName,
           nextOrder.customerPhone,
-          JSON.stringify(address),
+          JSON.stringify(sanitizedAddress),
           buildOrderSearchText(nextOrder),
           now,
           orderId,
@@ -2386,8 +2425,8 @@ export class TursoStoreService extends TursoCatalogRepo {
   public async driverUpdateOrderPin(params: {
     orderId: string;
     driver: VerifiedDriverSession;
-    lat: number;
-    lng: number;
+    lat: unknown;
+    lng: unknown;
     saveToCustomerAddress?: boolean;
   }) {
     await ensureDatabaseReady(this.db);
@@ -2408,6 +2447,8 @@ export class TursoStoreService extends TursoCatalogRepo {
     const activeSettings = await this.getStoreSettings();
     const distanceKm = calculateDistanceKm(getStoreCoords(activeSettings), coords).estimatedRoadKm;
     const now = new Date().toISOString();
+    const cleanPin = String(target.deliveryAddress.pincode || '').trim();
+    const cleanHouse = String(target.deliveryAddress.houseFlat || '').trim().toLowerCase();
     const nextAddress: DeliveryAddress = {
       ...target.deliveryAddress,
       lat: coords.lat,
@@ -2433,18 +2474,59 @@ export class TursoStoreService extends TursoCatalogRepo {
         const updateRes = await tx.execute({
           sql: `UPDATE addresses
                 SET lat = ?, lng = ?, distance_km = ?, location_source = 'driver_verified', updated_at = ?
-                WHERE user_id = ? AND pincode = ? AND LOWER(TRIM(house_flat)) = LOWER(TRIM(?))`,
+                WHERE user_id = ? AND TRIM(pincode) = ? AND LOWER(TRIM(house_flat)) = ?`,
           args: [
             coords.lat,
             coords.lng,
             distanceKm,
             now,
             target.userId,
-            target.deliveryAddress.pincode,
-            target.deliveryAddress.houseFlat,
+            cleanPin,
+            cleanHouse,
           ],
         });
         savedAddressUpdated = (updateRes.rowsAffected ?? 0) > 0;
+      }
+
+      // Also sync the matching entry inside customers.addresses_json so Admin sees the verified gate pin
+      if (params.saveToCustomerAddress !== false && target.customerPhone) {
+        const custRes = await tx.execute({
+          sql: `SELECT id, addresses_json FROM customers WHERE phone = ? LIMIT 1`,
+          args: [target.customerPhone],
+        });
+        if (custRes.rows.length > 0) {
+          const curCustId = String(custRes.rows[0].id);
+          let curAddrs: DeliveryAddress[] = [];
+          try {
+            const parsed = JSON.parse(String(custRes.rows[0].addresses_json || '[]'));
+            if (Array.isArray(parsed)) curAddrs = parsed as DeliveryAddress[];
+          } catch {
+            curAddrs = [];
+          }
+          let touched = false;
+          const updatedAddrs = curAddrs.map((a) => {
+            if (
+              String(a.pincode || '').trim() === cleanPin &&
+              String(a.houseFlat || '').trim().toLowerCase() === cleanHouse
+            ) {
+              touched = true;
+              return {
+                ...a,
+                lat: coords.lat,
+                lng: coords.lng,
+                distanceKm,
+                locationSource: 'driver_verified' as const,
+              };
+            }
+            return a;
+          });
+          if (touched) {
+            await tx.execute({
+              sql: `UPDATE customers SET addresses_json = ?, updated_at = ? WHERE id = ?`,
+              args: [JSON.stringify(updatedAddrs), now, curCustId],
+            });
+          }
+        }
       }
 
       await this.insertAuditTx(

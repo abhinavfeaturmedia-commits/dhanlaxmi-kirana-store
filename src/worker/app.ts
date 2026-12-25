@@ -378,6 +378,8 @@ export function createWorkerApp(deps?: WorkerDeps) {
       riderTip?: number;
       deliveryDayIso?: string;
       deliverySlotId?: string;
+      lat?: unknown;
+      lng?: unknown;
     }>(c);
 
     const check = await service.validateOrderRequest({
@@ -388,6 +390,8 @@ export function createWorkerApp(deps?: WorkerDeps) {
       riderTip: body.riderTip,
       deliveryDayIso: body.deliveryDayIso,
       deliverySlotId: body.deliverySlotId,
+      lat: body.lat,
+      lng: body.lng,
       customerIdentity: { uid: fb?.uid || null, phone: null },
     });
 
@@ -398,6 +402,8 @@ export function createWorkerApp(deps?: WorkerDeps) {
           error: check.error,
           ...(check.stockErrors ? { stockErrors: check.stockErrors } : {}),
           ...(check.calculation ? { calculation: check.calculation } : {}),
+          ...(check.distanceKm !== undefined ? { distanceKm: check.distanceKm } : {}),
+          ...(check.isOutsideRadius !== undefined ? { isOutsideRadius: check.isOutsideRadius } : {}),
         },
         check.statusCode as 400
       );
@@ -409,6 +415,8 @@ export function createWorkerApp(deps?: WorkerDeps) {
       riderTip: check.riderTip || 0,
       payableTotal: check.payableTotal,
       deliverySlotLabel: check.deliverySlotLabel,
+      ...(check.distanceKm !== undefined ? { distanceKm: check.distanceKm } : {}),
+      ...(check.isOutsideRadius !== undefined ? { isOutsideRadius: check.isOutsideRadius } : {}),
       validatedAt: new Date().toISOString(),
     });
   });
@@ -565,6 +573,8 @@ export function createWorkerApp(deps?: WorkerDeps) {
       pincode: body.pincode,
       couponCode: body.couponCode,
       riderTip: body.riderTip,
+      lat: body.orderDraft?.deliveryAddress?.lat,
+      lng: body.orderDraft?.deliveryAddress?.lng,
       customerIdentity: { uid: fb?.uid || null, phone: null },
       driverSession: driver,
       orderId: body.orderId,
@@ -780,15 +790,15 @@ export function createWorkerApp(deps?: WorkerDeps) {
     const driver = await resolveDriverSession(c, service);
     if (!driver) return c.json({ ok: false, error: 'Delivery partner sign-in required.' }, 401);
     const body = await parseJsonBody<{
-      lat?: number;
-      lng?: number;
+      lat?: unknown;
+      lng?: unknown;
       saveToCustomerAddress?: boolean;
     }>(c);
     const result = await service.driverUpdateOrderPin({
       orderId: c.req.param('orderId'),
       driver,
-      lat: Number(body.lat),
-      lng: Number(body.lng),
+      lat: body.lat,
+      lng: body.lng,
       saveToCustomerAddress: body.saveToCustomerAddress,
     });
     if (!result.ok) return c.json({ ok: false, error: result.error }, result.statusCode as 400);

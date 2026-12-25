@@ -1,5 +1,6 @@
 import type { Row } from '@libsql/client/web';
 import { normalizeProductPricingAndStock } from '../../src/utils/pricing.ts';
+import { sanitizeCoords, sanitizeLocationSource } from '../../src/utils/location.ts';
 import type {
   AuditLogEntry,
   Banner,
@@ -235,6 +236,12 @@ export function rowToCustomer(r: Row): CustomerRecord {
 }
 
 export function rowToAddress(r: Row): SavedAddress {
+  const cleanCoords = sanitizeCoords(r.lat, r.lng);
+  const cleanDist =
+    cleanCoords && r.distance_km !== null && r.distance_km !== undefined && Number.isFinite(Number(r.distance_km)) && Number(r.distance_km) >= 0
+      ? Number(r.distance_km)
+      : undefined;
+  const cleanSource = cleanCoords ? sanitizeLocationSource(r.location_source) : undefined;
   return {
     id: String(r.id),
     userId: String(r.user_id),
@@ -249,14 +256,9 @@ export function rowToAddress(r: Row): SavedAddress {
     ...(r.landmark ? { landmark: String(r.landmark) } : {}),
     ...(r.instructions ? { instructions: String(r.instructions) } : {}),
     isDefault: Boolean(Number(r.is_default ?? 0)),
-    ...(r.lat !== null && r.lat !== undefined && Number.isFinite(Number(r.lat)) ? { lat: Number(r.lat) } : {}),
-    ...(r.lng !== null && r.lng !== undefined && Number.isFinite(Number(r.lng)) ? { lng: Number(r.lng) } : {}),
-    ...(r.distance_km !== null && r.distance_km !== undefined && Number.isFinite(Number(r.distance_km))
-      ? { distanceKm: Number(r.distance_km) }
-      : {}),
-    ...(r.location_source === 'gps' || r.location_source === 'map_pin' || r.location_source === 'driver_verified'
-      ? { locationSource: r.location_source }
-      : {}),
+    ...(cleanCoords ? { lat: cleanCoords.lat, lng: cleanCoords.lng } : {}),
+    ...(cleanDist !== undefined ? { distanceKm: cleanDist } : {}),
+    ...(cleanSource ? { locationSource: cleanSource } : {}),
     createdAt: String(r.created_at),
     updatedAt: String(r.updated_at),
   };

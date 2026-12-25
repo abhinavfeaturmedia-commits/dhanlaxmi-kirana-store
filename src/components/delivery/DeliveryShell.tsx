@@ -41,6 +41,7 @@ import {
   getAddressDistanceKm,
   getLocationSourceBadge,
   getStoreCoords,
+  sanitizeCoords,
 } from '../../utils/location';
 import { StoreLogo } from '../StoreLogo';
 import { CodPaymentModal } from './CodPaymentModal';
@@ -117,10 +118,26 @@ export const DeliveryShell: React.FC<DeliveryShellProps> = ({ onSwitchToStorefro
   const [completingPrepaidId, setCompletingPrepaidId] = useState<string | null>(null);
   const [savingGatePinId, setSavingGatePinId] = useState<string | null>(null);
   const [gatePinFeedback, setGatePinFeedback] = useState<{ orderId: string; message: string; isError?: boolean } | null>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const handleSaveGatePin = (order: DriverOrderView) => {
     if (savingGatePinId) return;
     setGatePinFeedback(null);
+    if (typeof window !== 'undefined' && !window.isSecureContext) {
+      setGatePinFeedback({
+        orderId: order.id,
+        message: 'GPS requires a secure HTTPS link on phones. Open the live HTTPS URL to save a gate pin.',
+        isError: true,
+      });
+      return;
+    }
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
       setGatePinFeedback({
         orderId: order.id,
@@ -132,17 +149,39 @@ export const DeliveryShell: React.FC<DeliveryShellProps> = ({ onSwitchToStorefro
     setSavingGatePinId(order.id);
     navigator.geolocation.getCurrentPosition(
       async (pos) => {
+        if (!isMountedRef.current) return;
+        const clean = sanitizeCoords(pos.coords.latitude, pos.coords.longitude);
+        if (!clean) {
+          setSavingGatePinId(null);
+          setGatePinFeedback({
+            orderId: order.id,
+            message: 'Invalid GPS reading received. Step outside and retry.',
+            isError: true,
+          });
+          return;
+        }
+        const accuracy = Math.round(pos.coords.accuracy || 0);
+        if (accuracy > 150) {
+          setSavingGatePinId(null);
+          setGatePinFeedback({
+            orderId: order.id,
+            message: `GPS accuracy is too weak (±${accuracy} m). Step outside near the gate and retry so we don't overwrite the pin.`,
+            isError: true,
+          });
+          return;
+        }
         const result = await updateDeliveryOrderPin({
           orderId: order.id,
-          lat: pos.coords.latitude,
-          lng: pos.coords.longitude,
+          lat: clean.lat,
+          lng: clean.lng,
           saveToCustomerAddress: true,
         });
+        if (!isMountedRef.current) return;
         setSavingGatePinId(null);
         if (result.ok) {
           setGatePinFeedback({
             orderId: order.id,
-            message: 'Exact gate pin saved for future deliveries!',
+            message: `Exact gate pin saved${accuracy > 0 ? ` (±${accuracy} m)` : ''} for future deliveries!`,
           });
         } else {
           setGatePinFeedback({
@@ -153,13 +192,16 @@ export const DeliveryShell: React.FC<DeliveryShellProps> = ({ onSwitchToStorefro
         }
       },
       (err) => {
+        if (!isMountedRef.current) return;
         setSavingGatePinId(null);
         setGatePinFeedback({
           orderId: order.id,
           message:
             err.code === err.PERMISSION_DENIED
               ? 'Allow location access to save the exact gate pin.'
-              : 'Could not read GPS right now. Step outside and retry.',
+              : err.code === err.TIMEOUT
+                ? 'GPS timed out. Move outside near the gate and retry.'
+                : 'Could not read GPS right now. Step outside and retry.',
           isError: true,
         });
       },

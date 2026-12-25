@@ -2,6 +2,11 @@ import React, { useEffect, useId, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, Clock, Minus, Plus, ShoppingBag, Tag, Trash2, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { findBestEligibleCoupon, formatINR } from '../../utils/pricing';
+import {
+  formatDistanceLabel,
+  getAddressDistanceKm,
+  resolveActiveDeliveryZone,
+} from '../../utils/location';
 import { ProductVisual } from '../ProductVisual';
 
 interface CartDrawerProps {
@@ -28,6 +33,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     storeSettings,
     deliveryZones,
     selectedPincode,
+    selectedLocation,
   } = useStore();
   const [couponInput, setCouponInput] = useState(cartCouponCode);
   const progressLabelId = useId();
@@ -45,8 +51,17 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  const activeZone =
-    deliveryZones.find((z) => z.pincode === selectedPincode && z.active) || deliveryZones[0];
+  const activeZone = resolveActiveDeliveryZone(deliveryZones, selectedPincode);
+  const isUnserviceablePin =
+    /^[1-9][0-9]{5}$/.test((selectedPincode || '').trim()) && !activeZone;
+  const pinnedDistKm = selectedLocation
+    ? getAddressDistanceKm(selectedLocation, storeSettings)
+    : null;
+  const isPinnedBeyondRadius = Boolean(
+    pinnedDistKm !== null &&
+      storeSettings.deliveryRadiusKm > 0 &&
+      pinnedDistKm > storeSettings.deliveryRadiusKm
+  );
 
   const upsellItems = useMemo(() => {
     const inCartIds = new Set(cart.map((c) => c.productId));
@@ -127,6 +142,21 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
+
+        {(isUnserviceablePin || isPinnedBeyondRadius) && (
+          <div
+            role="status"
+            className={`px-4 py-2 text-[11px] font-bold border-b ${
+              isUnserviceablePin
+                ? 'bg-red-50 border-red-200 text-red-800'
+                : 'bg-amber-50 border-amber-200 text-amber-900'
+            }`}
+          >
+            {isUnserviceablePin
+              ? `PIN ${selectedPincode} is outside our delivery area. Active PINs: ${deliveryZones.filter((z) => z.active).map((z) => z.pincode).join(', ')}.`
+              : `Your pinned location is ~${formatDistanceLabel(pinnedDistKm)} away (beyond ${storeSettings.deliveryRadiusKm} km radius).`}
+          </div>
+        )}
 
         {/* Body */}
         {cartSummary.items.length === 0 ? (

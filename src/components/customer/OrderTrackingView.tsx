@@ -3,6 +3,7 @@ import {
   Bike,
   Check,
   Clock,
+  ExternalLink,
   MapPin,
   MessageCircle,
   Phone,
@@ -15,6 +16,14 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { SEED_ORDERS } from '../../data/seedCatalog';
 import { extractDeliverySlotNote, stripDeliverySlotTag } from '../../utils/calendar';
+import {
+  buildGoogleMapsDirectionsUrl,
+  formatDistanceLabel,
+  getAddressCoords,
+  getAddressDistanceKm,
+  getLocationSourceBadge,
+  getStoreCoords,
+} from '../../utils/location';
 import {
   formatINR,
   getCustomerVisibleOrders,
@@ -629,6 +638,33 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
                       {activeOrder.deliveryAddress.area}, {activeOrder.deliveryAddress.city} -{' '}
                       {activeOrder.deliveryAddress.pincode}
                     </p>
+                    {(() => {
+                      const hasPin = Boolean(getAddressCoords(activeOrder.deliveryAddress));
+                      const distKm = getAddressDistanceKm(activeOrder.deliveryAddress, storeSettings);
+                      return (
+                        <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                          {hasPin && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#F0F9F1] border border-[#0C831F]/25 px-2.5 py-0.5 text-[#0C831F]">
+                              <MapPin className="w-3 h-3" />
+                              {distKm !== null ? `~${formatDistanceLabel(distKm)} · ` : ''}
+                              {getLocationSourceBadge(activeOrder.deliveryAddress.locationSource)}
+                            </span>
+                          )}
+                          <a
+                            href={buildGoogleMapsDirectionsUrl(
+                              activeOrder.deliveryAddress,
+                              getStoreCoords(storeSettings)
+                            )}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 rounded-full bg-white border border-[#DCE1EA] px-2.5 py-0.5 text-neutral-700 hover:border-[#0C831F] hover:text-[#0C831F]"
+                          >
+                            <span>{hasPin ? 'View Pin' : 'Open Map'}</span>
+                            <ExternalLink className="w-2.5 h-2.5" />
+                          </a>
+                        </div>
+                      );
+                    })()}
                       {activeOrder.deliverySlot ? (
                         <div className="mt-2 space-y-1">
                           <span className="inline-flex items-center gap-1 rounded-full bg-[#F0F9F1] border border-[#0C831F]/25 px-2.5 py-0.5 text-[11px] font-bold text-[#0C831F]">

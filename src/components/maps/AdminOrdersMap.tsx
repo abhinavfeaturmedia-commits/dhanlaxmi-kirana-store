@@ -1,9 +1,10 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { MapPin } from 'lucide-react';
+import { MapPin, WifiOff } from 'lucide-react';
 import type { Order, StoreSettings } from '../../types/commerce';
 import {
+  buildGoogleMapsDirectionsUrl,
   formatDistanceLabel,
   getAddressCoords,
   getAddressDistanceKm,
@@ -42,8 +43,12 @@ export const AdminOrdersMap: React.FC<AdminOrdersMapProps> = ({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const layerRef = useRef<L.LayerGroup | null>(null);
+  const tileLoadedRef = useRef(false);
+  const tileErrorCountRef = useRef(0);
+  const isMountedRef = useRef(true);
   const onSelectOrderRef = useRef(onSelectOrder);
   onSelectOrderRef.current = onSelectOrder;
+  const [tilesOffline, setTilesOffline] = useState(false);
 
   const storeCoords = useMemo(() => getStoreCoords(storeSettings), [storeSettings]);
   const radiusKm = Math.max(0.5, Number(storeSettings.deliveryRadiusKm) || 5);
@@ -67,26 +72,41 @@ export const AdminOrdersMap: React.FC<AdminOrdersMapProps> = ({
     const el = containerRef.current;
     if (!el || mapRef.current) return;
 
+    isMountedRef.current = true;
     const map = L.map(el, {
       center: [storeCoords.lat, storeCoords.lng],
       zoom: 13,
       scrollWheelZoom: true,
     });
 
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap',
     }).addTo(map);
+
+    tileLayer.on('tileload', () => {
+      tileLoadedRef.current = true;
+      tileErrorCountRef.current = 0;
+      if (isMountedRef.current) setTilesOffline(false);
+    });
+    tileLayer.on('tileerror', () => {
+      tileErrorCountRef.current += 1;
+      if (!tileLoadedRef.current && tileErrorCountRef.current >= 3 && isMountedRef.current) {
+        setTilesOffline(true);
+      }
+    });
 
     layerRef.current = L.layerGroup().addTo(map);
     mapRef.current = map;
 
     const invalidate = () => map.invalidateSize({ animate: false });
+    map.whenReady(() => window.requestAnimationFrame(invalidate));
     const timer = window.setTimeout(invalidate, 150);
     const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(invalidate) : null;
     ro?.observe(el);
 
     return () => {
+      isMountedRef.current = false;
       window.clearTimeout(timer);
       ro?.disconnect();
       map.remove();
@@ -174,11 +194,16 @@ export const AdminOrdersMap: React.FC<AdminOrdersMapProps> = ({
       }`;
       popup.appendChild(area);
 
+      const actions = document.createElement('div');
+      actions.style.display = 'flex';
+      actions.style.flexWrap = 'wrap';
+      actions.style.gap = '6px';
+      actions.style.marginTop = '6px';
+
       if (onSelectOrderRef.current) {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.textContent = 'View Order Details';
-        btn.style.marginTop = '6px';
+        btn.textContent = 'View Order';
         btn.style.padding = '4px 8px';
         btn.style.borderRadius = '8px';
         btn.style.border = '1px solid #DCE1EA';
@@ -189,8 +214,24 @@ export const AdminOrdersMap: React.FC<AdminOrdersMapProps> = ({
         btn.addEventListener('click', () => {
           onSelectOrderRef.current?.(order.id);
         });
-        popup.appendChild(btn);
+        actions.appendChild(btn);
       }
+
+      const routeLink = document.createElement('a');
+      routeLink.href = buildGoogleMapsDirectionsUrl(order.deliveryAddress, storeCoords);
+      routeLink.target = '_blank';
+      routeLink.rel = 'noopener noreferrer';
+      routeLink.textContent = 'Google Maps';
+      routeLink.style.padding = '4px 8px';
+      routeLink.style.borderRadius = '8px';
+      routeLink.style.border = '1px solid #DCE1EA';
+      routeLink.style.background = '#F8FAFC';
+      routeLink.style.color = '#111827';
+      routeLink.style.fontWeight = '700';
+      routeLink.style.textDecoration = 'none';
+      actions.appendChild(routeLink);
+
+      popup.appendChild(actions);
 
       dot.bindPopup(popup);
     }
@@ -207,7 +248,7 @@ export const AdminOrdersMap: React.FC<AdminOrdersMapProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex items-center gap-2 font-extrabold text-neutral-900">
           <MapPin className="w-4 h-4 text-[#0C831F]" />
-          <span>Customer &amp; Order Map (Kolhapur)</span>
+          <span>Customer &amp; Order Map (Current Page)</span>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
           <span className="rounded-full bg-[#F0F9F1] text-[#0C831F] px-2.5 py-0.5 border border-[#0C831F]/25">
@@ -232,6 +273,12 @@ export const AdminOrdersMap: React.FC<AdminOrdersMapProps> = ({
         aria-label="Map showing store location, delivery radius, and pinned customer orders"
         className="w-full h-72 sm:h-80 rounded-xl overflow-hidden border border-[#DCE1EA] bg-[#EEF2F6] z-0"
       />
+      {tilesOffline && (
+        <div className="rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[11px] font-semibold text-amber-900 flex items-center gap-1.5">
+          <WifiOff className="w-3.5 h-3.5 shrink-0" />
+          <span>Map tiles could not load right now. Use each order&apos;s Google Maps Route button instead.</span>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-center gap-3 text-[11px] text-neutral-600 font-semibold">
         <span className="inline-flex items-center gap-1">

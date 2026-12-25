@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatINR } from '../../utils/pricing';
+import { resolveActiveDeliveryZone } from '../../utils/location';
 import { ProductVisual } from '../ProductVisual';
 import { ProductCard } from './ProductCard';
 import { CATEGORY_GROUPS, type Category, type Product } from '../../types/commerce';
@@ -67,8 +68,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [bannerIdx, setBannerIdx] = useState(0);
   const [bannerAnnouncement, setBannerAnnouncement] = useState('');
 
-  const activeZone =
-    deliveryZones.find((z) => z.pincode === selectedPincode && z.active) || deliveryZones[0];
+  const activeZone = resolveActiveDeliveryZone(deliveryZones, selectedPincode);
   const etaMins = activeZone?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
 
   const activeBanners = useMemo(
