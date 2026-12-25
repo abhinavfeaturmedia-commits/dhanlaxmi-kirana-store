@@ -1,7 +1,6 @@
 import React, { useMemo } from 'react';
 import { ArrowLeft, Bookmark, Search } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { resolveActiveDeliveryZone } from '../../utils/location';
 import { ProductCard } from './ProductCard';
 import type { Product } from '../../types/commerce';
 
@@ -21,7 +20,6 @@ export const WishlistView: React.FC<WishlistViewProps> = ({
   const {
     products,
     wishlistIds,
-    deliveryZones,
     selectedPincode,
     selectedLocation,
     selectedAddressId,
@@ -30,18 +28,17 @@ export const WishlistView: React.FC<WishlistViewProps> = ({
     vegOnlyPreference,
   } = useStore();
 
-  const activeZone = resolveActiveDeliveryZone(deliveryZones, selectedPincode);
   const matchedAddr = selectedAddressId
     ? savedAddresses.find((a) => a.id === selectedAddressId)
     : undefined;
-  const etaMins = activeZone?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
+  const etaMins = storeSettings.estimatedDeliveryMins;
   const destinationLabel = selectedLocation?.area
     ? `${selectedLocation.area}${selectedLocation.pincode ? ` (${selectedLocation.pincode})` : ''}`
     : matchedAddr
       ? `${matchedAddr.label || 'Home'}: ${matchedAddr.area} (${matchedAddr.pincode})`
-      : activeZone
-        ? `${activeZone.areaName} (${activeZone.pincode})`
-        : `PIN ${selectedPincode} (outside delivery zone)`;
+      : selectedPincode
+        ? `PIN ${selectedPincode} · Within ${storeSettings.deliveryRadiusKm} km`
+        : `Within ${storeSettings.deliveryRadiusKm} km of store`;
 
   const wishlistedProducts = useMemo(() => {
     return wishlistIds
@@ -67,11 +64,7 @@ export const WishlistView: React.FC<WishlistViewProps> = ({
             <h1 className="text-base font-extrabold text-neutral-950 truncate">
               Your wishlist ({wishlistedProducts.length})
             </h1>
-            <p
-              className={`text-[11px] font-medium truncate ${
-                activeZone ? 'text-[#0C831F]' : 'text-amber-700'
-              }`}
-            >
+            <p className="text-[11px] font-medium truncate text-[#0C831F]">
               Delivering to {destinationLabel}
             </p>
           </div>

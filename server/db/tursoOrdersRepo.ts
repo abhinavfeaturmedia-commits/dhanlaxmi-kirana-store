@@ -407,9 +407,8 @@ export class TursoStoreService extends TursoCatalogRepo {
       return { valid: false, statusCode: 400, error: 'Enter a valid 6-digit PIN code.' };
     }
 
-    const [activeSettings, activeZones, coupons, cartProducts] = await Promise.all([
+    const [activeSettings, coupons, cartProducts] = await Promise.all([
       this.getStoreSettings(),
-      this.getDeliveryZones(),
       this.getCoupons(),
       this.getProductsByIds(params.cartItems.map((c) => c.productId)),
     ]);
@@ -422,20 +421,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       };
     }
 
-    const matchedZone = params.pincode
-      ? activeZones.find((z) => z.pincode === params.pincode?.trim() && z.active)
-      : undefined;
-    if (params.pincode && !matchedZone) {
-      return {
-        valid: false,
-        statusCode: 400,
-        error: `Sorry, we do not deliver to PIN ${params.pincode}. Supported PINs: ${activeZones
-          .filter((z) => z.active)
-          .map((z) => z.pincode)
-          .join(', ')}.`,
-      };
-    }
-
+    // Pure store-radius delivery: never block by PIN list; enforce distance from store whenever a pin exists.
     const cleanPinCoords = sanitizeCoords(params.lat, params.lng);
     const distanceKm = cleanPinCoords
       ? calculateDistanceKm(getStoreCoords(activeSettings), cleanPinCoords).estimatedRoadKm
@@ -445,7 +431,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       activeSettings.deliveryRadiusKm > 0 &&
       distanceKm > activeSettings.deliveryRadiusKm;
 
-    if (activeSettings.enforceDeliveryRadius && isOutsideRadius && distanceKm !== undefined) {
+    if (isOutsideRadius && distanceKm !== undefined) {
       return {
         valid: false,
         statusCode: 400,
@@ -457,11 +443,11 @@ export class TursoStoreService extends TursoCatalogRepo {
 
     let resolvedSlotLabel: string | undefined;
     if (params.deliveryDayIso && params.deliverySlotId) {
-      const zoneLeadMins = matchedZone?.estimatedMins ?? activeSettings.estimatedDeliveryMins;
+      const storeLeadMins = activeSettings.estimatedDeliveryMins;
       const plan = generateDeliverySchedulePlan({
         openTime: activeSettings.openTime,
         closeTime: activeSettings.closeTime,
-        minLeadHours: zoneLeadMins > 0 ? zoneLeadMins / 60 : undefined,
+        minLeadHours: storeLeadMins > 0 ? storeLeadMins / 60 : undefined,
       });
       const matchedDay = plan.days.find((d) => d.iso === params.deliveryDayIso);
       const matchedSlot = matchedDay?.slots.find((s) => s.id === params.deliverySlotId);
@@ -490,7 +476,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       products: cartProducts,
       coupons,
       storeSettings: activeSettings,
-      deliveryZones: activeZones,
+      deliveryZones: [],
       pincode: params.pincode,
       couponCode: params.couponCode,
     });
@@ -1094,7 +1080,6 @@ export class TursoStoreService extends TursoCatalogRepo {
       activeSettings
     );
     if (
-      activeSettings.enforceDeliveryRadius &&
       typeof sanitizedAddress.distanceKm === 'number' &&
       activeSettings.deliveryRadiusKm > 0 &&
       sanitizedAddress.distanceKm > activeSettings.deliveryRadiusKm

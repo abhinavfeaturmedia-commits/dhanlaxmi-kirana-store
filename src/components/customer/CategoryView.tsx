@@ -1,7 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpDown, Filter, Sparkles } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { resolveActiveDeliveryZone } from '../../utils/location';
 import { ProductVisual } from '../ProductVisual';
 import { PaginationBar } from '../ui/PaginationBar';
 import { ProductCard } from './ProductCard';
@@ -108,8 +107,7 @@ export const CategoryView: React.FC<CategoryViewProps> = ({
     syncVersions.catalogVersion,
   ]);
 
-  const activeZone = resolveActiveDeliveryZone(deliveryZones, selectedPincode);
-  const etaMins = activeZone?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
+  const etaMins = storeSettings.estimatedDeliveryMins;
 
   const activeCategories = useMemo(
     () => categories.filter((c) => c.active).sort((a, b) => a.sortOrder - b.sortOrder),

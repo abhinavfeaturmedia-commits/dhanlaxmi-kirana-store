@@ -13,7 +13,6 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { calculateDiscountPercent, formatINR } from '../../utils/pricing';
-import { resolveActiveDeliveryZone } from '../../utils/location';
 import { ProductVisual } from '../ProductVisual';
 import { ProductCard } from './ProductCard';
 import type { Product } from '../../types/commerce';
@@ -99,8 +98,7 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     };
   }, [product]);
 
-  const activeZone = resolveActiveDeliveryZone(deliveryZones, selectedPincode);
-  const etaMins = activeZone?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
+  const etaMins = storeSettings.estimatedDeliveryMins;
 
   const similarProducts = useMemo(() => {
     if (!product) return [];

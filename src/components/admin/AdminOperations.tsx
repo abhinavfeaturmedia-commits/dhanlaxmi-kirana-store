@@ -27,10 +27,7 @@ const BANNER_IMAGES = [
 export const AdminDelivery: React.FC = () => {
   const {
     storeSettings,
-    deliveryZones,
     updateStoreSettings,
-    upsertDeliveryZone,
-    deleteDeliveryZone,
   } = useStore();
 
   const [ruleDraft, setRuleDraft] = useState({
@@ -38,7 +35,7 @@ export const AdminDelivery: React.FC = () => {
     defaultDeliveryFee: storeSettings.defaultDeliveryFee,
     freeDeliveryThreshold: storeSettings.freeDeliveryThreshold,
     minOrderValue: storeSettings.minOrderValue,
-    enforceDeliveryRadius: Boolean(storeSettings.enforceDeliveryRadius),
+    estimatedDeliveryMins: storeSettings.estimatedDeliveryMins,
   });
   const [savingRules, setSavingRules] = useState(false);
 
@@ -48,30 +45,17 @@ export const AdminDelivery: React.FC = () => {
       defaultDeliveryFee: storeSettings.defaultDeliveryFee,
       freeDeliveryThreshold: storeSettings.freeDeliveryThreshold,
       minOrderValue: storeSettings.minOrderValue,
-      enforceDeliveryRadius: Boolean(storeSettings.enforceDeliveryRadius),
+      estimatedDeliveryMins: storeSettings.estimatedDeliveryMins,
     });
   }, [
     storeSettings.deliveryRadiusKm,
     storeSettings.defaultDeliveryFee,
     storeSettings.freeDeliveryThreshold,
     storeSettings.minOrderValue,
-    storeSettings.enforceDeliveryRadius,
+    storeSettings.estimatedDeliveryMins,
   ]);
 
-  const [confirmZoneDelete, setConfirmZoneDelete] = useState<DeliveryZone | null>(null);
-
-  const [zoneForm, setZoneForm] = useState<DeliveryZone>({
-    id: '',
-    pincode: '',
-    areaName: '',
-    deliveryFee: 20,
-    freeDeliveryThreshold: 299,
-    minOrderValue: 99,
-    estimatedMins: 180,
-    active: true,
-  });
-
-  const [savingZone, setSavingZone] = useState(false);
+  const savedStore = getStoreCoords(storeSettings);
 
   const handleSaveRules = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -79,42 +63,14 @@ export const AdminDelivery: React.FC = () => {
     setSavingRules(true);
     try {
       await updateStoreSettings({
-        deliveryRadiusKm: Math.max(1, Number(ruleDraft.deliveryRadiusKm) || 1),
+        deliveryRadiusKm: Math.max(0.5, Number(ruleDraft.deliveryRadiusKm) || 5),
         defaultDeliveryFee: Math.max(0, Number(ruleDraft.defaultDeliveryFee) || 0),
         freeDeliveryThreshold: Math.max(0, Number(ruleDraft.freeDeliveryThreshold) || 0),
         minOrderValue: Math.max(0, Number(ruleDraft.minOrderValue) || 0),
-        enforceDeliveryRadius: ruleDraft.enforceDeliveryRadius,
+        estimatedDeliveryMins: Math.max(15, Math.round(Number(ruleDraft.estimatedDeliveryMins) || 180)),
       });
     } finally {
       setSavingRules(false);
-    }
-  };
-
-  const existingZoneMatch = deliveryZones.find(
-    (z) => z.pincode === zoneForm.pincode.trim() && z.id !== zoneForm.id
-  );
-
-  const handleAddZone = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!/^[1-9][0-9]{5}$/.test(zoneForm.pincode) || savingZone) return;
-    setSavingZone(true);
-    try {
-      await upsertDeliveryZone({
-        ...zoneForm,
-        id: existingZoneMatch?.id || zoneForm.id || `zone-${zoneForm.pincode}`,
-      });
-      setZoneForm({
-        id: '',
-        pincode: '',
-        areaName: '',
-        deliveryFee: 20,
-        freeDeliveryThreshold: 299,
-        minOrderValue: 99,
-        estimatedMins: 180,
-        active: true,
-      });
-    } finally {
-      setSavingZone(false);
     }
   };
 
@@ -124,7 +80,7 @@ export const AdminDelivery: React.FC = () => {
         <div>
           <h1 className="text-xl font-extrabold text-neutral-950 tracking-tight">Delivery &amp; Serviceability</h1>
           <p className="text-xs text-neutral-500 mt-0.5">
-            Control live delivery availability, supported PIN codes, minimum order rules, and operating timings
+            Radius-based delivery around your shop pin — any customer inside the circle can order regardless of PIN code
           </p>
         </div>
         <button
@@ -140,14 +96,27 @@ export const AdminDelivery: React.FC = () => {
         </button>
       </div>
 
-      {/* Global Delivery Rules (Explicit Save prevents partial-typing writes) */}
+      {/* Radius-Based Delivery Rules */}
       <form onSubmit={handleSaveRules} className="apple-surface rounded-2xl p-5 space-y-4 text-xs">
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <label className="block font-bold text-neutral-700 mb-1.5">Radius (km)</label>
+            <h2 className="text-sm font-extrabold text-neutral-950">Store Radius &amp; Pricing Rules</h2>
+            <p className="text-[11px] text-neutral-500 mt-0.5">
+              Measured from your shop pin ({savedStore.lat.toFixed(5)}, {savedStore.lng.toFixed(5)}). Adjust the shop pin anytime in Settings.
+            </p>
+          </div>
+          <span className="inline-flex items-center rounded-full bg-[#F0F9F1] border border-[#0C831F]/25 px-3 py-1 text-[11px] font-extrabold text-[#0C831F]">
+            Active circle: {Math.max(0.5, Number(ruleDraft.deliveryRadiusKm) || 5)} km
+          </span>
+        </div>
+
+        <div className="grid grid-cols-2 sm:grid-cols-5 gap-4">
+          <div>
+            <label className="block font-bold text-neutral-700 mb-1.5">Delivery Radius (km)</label>
             <input
               type="number"
-              min={1}
+              min={0.5}
+              step={0.5}
               value={ruleDraft.deliveryRadiusKm}
               onChange={(e) =>
                 setRuleDraft((d) => ({ ...d, deliveryRadiusKm: Number(e.target.value) }))
@@ -156,7 +125,7 @@ export const AdminDelivery: React.FC = () => {
             />
           </div>
           <div>
-            <label className="block font-bold text-neutral-700 mb-1.5">Default Fee (₹)</label>
+            <label className="block font-bold text-neutral-700 mb-1.5">Delivery Fee (₹)</label>
             <input
               type="number"
               min={0}
@@ -191,20 +160,30 @@ export const AdminDelivery: React.FC = () => {
               className="apple-input w-full rounded-xl px-3.5 py-2 font-mono-num min-h-[40px]"
             />
           </div>
+          <div>
+            <label className="block font-bold text-neutral-700 mb-1.5">Lead Time (mins)</label>
+            <input
+              type="number"
+              min={15}
+              step={15}
+              value={ruleDraft.estimatedDeliveryMins}
+              onChange={(e) =>
+                setRuleDraft((d) => ({ ...d, estimatedDeliveryMins: Number(e.target.value) }))
+              }
+              className="apple-input w-full rounded-xl px-3.5 py-2 font-mono-num min-h-[40px]"
+            />
+          </div>
         </div>
-        <div className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] px-4 py-3">
-          <AppleSwitch
-            checked={ruleDraft.enforceDeliveryRadius}
-            onChange={(checked) =>
-              setRuleDraft((d) => ({ ...d, enforceDeliveryRadius: checked }))
-            }
-            label="Block orders beyond delivery radius"
-            description="When OFF (recommended first), far pins only show a warning. Turn ON once your shop map pin is exact."
-            accent="orange"
-            size="sm"
-            labelPosition="left"
-          />
-        </div>
+
+        <p className="rounded-xl bg-[#F0F9F1] border border-[#0C831F]/20 px-3.5 py-2.5 text-[11px] text-neutral-700 leading-relaxed">
+          PIN code restrictions are turned off. Shoppers drop a pin on the map during checkout — orders within{' '}
+          <strong className="text-[#0C831F]">{Math.max(0.5, Number(ruleDraft.deliveryRadiusKm) || 5)} km</strong>{' '}
+          go straight through, and pins outside the green circle are politely stopped before payment.
+          Fee: <strong>{formatINR(Math.max(0, Number(ruleDraft.defaultDeliveryFee) || 0))}</strong> (free above{' '}
+          <strong>{formatINR(Math.max(0, Number(ruleDraft.freeDeliveryThreshold) || 0))}</strong>) · Same-day lead:{' '}
+          <strong>{Math.round(((Number(ruleDraft.estimatedDeliveryMins) || 180) / 60) * 10) / 10}h</strong>.
+        </p>
+
         <div className="flex justify-end">
           <button
             type="submit"
@@ -216,145 +195,6 @@ export const AdminDelivery: React.FC = () => {
           </button>
         </div>
       </form>
-
-      {/* Add / Edit PIN Code Zone */}
-      <form onSubmit={handleAddZone} className="apple-surface rounded-2xl p-5 space-y-3 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-extrabold text-neutral-950">
-            {zoneForm.id ? `Edit PIN Zone (${zoneForm.pincode})` : 'Add Supported PIN Code'}
-          </h2>
-          {zoneForm.id && (
-            <button
-              type="button"
-              onClick={() =>
-                setZoneForm({
-                  id: '',
-                  pincode: '',
-                  areaName: '',
-                  deliveryFee: 20,
-                  freeDeliveryThreshold: 299,
-                  minOrderValue: 99,
-                  estimatedMins: 180,
-                  active: true,
-                })
-              }
-              className="text-xs font-semibold text-neutral-600 hover:underline cursor-pointer"
-            >
-              Cancel Edit
-            </button>
-          )}
-        </div>
-        {existingZoneMatch && (
-          <p role="status" className="text-[11px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-1.5">
-            PIN {existingZoneMatch.pincode} already exists ({existingZoneMatch.areaName}). Saving will update that zone instead of creating a duplicate.
-          </p>
-        )}
-        <div className="grid grid-cols-2 sm:grid-cols-6 gap-2.5">
-          <input
-            type="text"
-            required
-            maxLength={6}
-            placeholder="PIN (6 digits)"
-            value={zoneForm.pincode}
-            onChange={(e) => setZoneForm((z) => ({ ...z, pincode: e.target.value.replace(/\D/g, '') }))}
-            className="apple-input rounded-xl px-3.5 py-2 font-mono-num min-h-[40px]"
-          />
-          <input
-            type="text"
-            required
-            placeholder="Area Name"
-            value={zoneForm.areaName}
-            onChange={(e) => setZoneForm((z) => ({ ...z, areaName: e.target.value }))}
-            className="apple-input sm:col-span-2 rounded-xl px-3.5 py-2 min-h-[40px]"
-          />
-          <input
-            type="number"
-            min={0}
-            placeholder="Fee ₹"
-            value={zoneForm.deliveryFee}
-            onChange={(e) => setZoneForm((z) => ({ ...z, deliveryFee: Number(e.target.value) }))}
-            className="apple-input rounded-xl px-3.5 py-2 font-mono-num min-h-[40px]"
-          />
-          <input
-            type="number"
-            min={5}
-            placeholder="Lead mins (180+ for 3h)"
-            value={zoneForm.estimatedMins}
-            onChange={(e) => setZoneForm((z) => ({ ...z, estimatedMins: Number(e.target.value) }))}
-            className="apple-input rounded-xl px-3.5 py-2 font-mono-num min-h-[40px]"
-          />
-          <button
-            type="submit"
-            disabled={savingZone}
-            className="apple-btn-primary inline-flex items-center justify-center gap-1.5 rounded-full px-4 py-2 font-bold min-h-[40px] cursor-pointer disabled:opacity-60"
-          >
-            {savingZone ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
-            {savingZone ? 'Saving...' : zoneForm.id || existingZoneMatch ? 'Update PIN' : 'Add PIN'}
-          </button>
-        </div>
-      </form>
-
-      {/* Supported PIN Codes List */}
-      <div className="apple-surface rounded-2xl divide-y divide-neutral-100 overflow-hidden">
-        {deliveryZones.map((zone) => (
-          <div key={zone.id} className="px-4 sm:px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs hover:bg-neutral-50/70 transition-colors">
-            <div>
-              <p className="font-bold text-neutral-900 font-mono-num">
-                {zone.pincode} · <span className="font-sans">{zone.areaName}</span>
-              </p>
-              <p className="text-neutral-500 mt-0.5">
-                Fee {formatINR(zone.deliveryFee)} · Free above {formatINR(zone.freeDeliveryThreshold)} · Min{' '}
-                {formatINR(zone.minOrderValue)} · Same-Day lead{' '}
-                {zone.estimatedMins >= 60
-                  ? `${Math.round((zone.estimatedMins / 60) * 10) / 10}h (${zone.estimatedMins}m)`
-                  : `${zone.estimatedMins}m`}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                aria-label={`Edit zone ${zone.pincode}`}
-                onClick={() => setZoneForm(zone)}
-                className="apple-btn p-2 rounded-full text-neutral-500 hover:bg-[#F0F9F1] hover:text-[#0C831F] cursor-pointer"
-              >
-                <Edit2 className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => void upsertDeliveryZone({ ...zone, active: !zone.active })}
-                className={`apple-btn rounded-full px-3 py-1.5 font-bold cursor-pointer ${
-                  zone.active ? 'bg-emerald-50 text-[#16A34A]' : 'bg-neutral-100 text-neutral-500'
-                }`}
-              >
-                {zone.active ? 'Active' : 'Paused'}
-              </button>
-              <button
-                type="button"
-                aria-label={`Delete zone ${zone.pincode}`}
-                onClick={() => setConfirmZoneDelete(zone)}
-                className="apple-btn p-2 rounded-full text-neutral-400 hover:bg-red-50 hover:text-red-600 cursor-pointer"
-              >
-                <Trash2 className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <ConfirmDialog
-        open={Boolean(confirmZoneDelete)}
-        title={`Remove PIN zone ${confirmZoneDelete?.pincode}?`}
-        description={`Customers in ${confirmZoneDelete?.areaName || 'this area'} will no longer be able to place delivery orders once this PIN code is deleted.`}
-        confirmLabel="Remove PIN Zone"
-        cancelLabel="Cancel"
-        tone="danger"
-        onCancel={() => setConfirmZoneDelete(null)}
-        onConfirm={async () => {
-          if (!confirmZoneDelete) return;
-          await deleteDeliveryZone(confirmZoneDelete.id);
-          setConfirmZoneDelete(null);
-        }}
-      />
     </div>
   );
 };

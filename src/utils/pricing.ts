@@ -298,14 +298,13 @@ export function calculateCartTotals(params: {
     now
   );
 
-  const matchedZone = pincode
-    ? deliveryZones.find((z) => z.pincode === pincode.trim() && z.active)
-    : undefined;
-
-  const baseDeliveryFee = matchedZone?.deliveryFee ?? storeSettings.defaultDeliveryFee;
-  const freeThreshold = matchedZone?.freeDeliveryThreshold ?? storeSettings.freeDeliveryThreshold;
-  const minOrderValue = matchedZone?.minOrderValue ?? storeSettings.minOrderValue;
-  const estimatedDeliveryMins = matchedZone?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
+  // Pure store-radius delivery model: fees, thresholds & lead time come directly from storeSettings.
+  void pincode;
+  void deliveryZones;
+  const baseDeliveryFee = storeSettings.defaultDeliveryFee;
+  const freeThreshold = storeSettings.freeDeliveryThreshold;
+  const minOrderValue = storeSettings.minOrderValue;
+  const estimatedDeliveryMins = storeSettings.estimatedDeliveryMins;
 
   const afterDiscount = Math.max(0, roundMoney(subtotal - discount));
   const deliveryFee =

@@ -24,7 +24,6 @@ import {
   getAddressDistanceKm,
   getStoreCoords,
   isFarFromStore,
-  resolveActiveDeliveryZone,
 } from '../../utils/location';
 import { HomeView } from './HomeView';
 import { CategoryView } from './CategoryView';
@@ -96,7 +95,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
     savedAddresses,
     products,
     storeSettings,
-    deliveryZones,
     selectedPincode,
     selectedLocation,
     selectedAddressId,
@@ -237,10 +235,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
       )
     : null;
   const activePinCode = (selectedLocation?.pincode || selectedPincode || '').trim();
-  const matchedActiveZone = resolveActiveDeliveryZone(deliveryZones, activePinCode);
-  const isUnserviceableSelectedPin = Boolean(
-    /^[1-9][0-9]{5}$/.test(activePinCode) && !matchedActiveZone
-  );
   const isSelectedPinOutsideRadius = Boolean(
     pinnedDistanceKm !== null &&
       storeSettings.deliveryRadiusKm > 0 &&
@@ -268,15 +262,13 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
           matchedSavedAddr?.area ||
           `${selectedLocation.lat.toFixed(4)}, ${selectedLocation.lng.toFixed(4)}`,
         pinnedDistanceKm !== null ? `~${formatDistanceLabel(pinnedDistanceKm)}` : '',
-        isUnserviceableSelectedPin ? `PIN ${activePinCode} outside zone` : '',
+        isSelectedPinOutsideRadius ? `outside ${storeSettings.deliveryRadiusKm} km` : '',
       ]
         .filter(Boolean)
         .join(' · ')
     : matchedSavedAddr
       ? `${matchedSavedAddr.area} (${matchedSavedAddr.pincode})`
-      : isUnserviceableSelectedPin
-        ? `PIN ${activePinCode} (outside delivery zone)`
-        : 'Tap to pin your exact location on map';
+      : `Tap to pin location (within ${storeSettings.deliveryRadiusKm} km)`;
 
   const handleOpenCategory = (catId: string) => {
     setSelectedCategoryIdState(catId);
@@ -369,17 +361,15 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-neutral-900 max-w-full">
                   <MapPin
                     className={`w-3.5 h-3.5 shrink-0 ${
-                      isUnserviceableSelectedPin || isSelectedPinFarAway
+                      isSelectedPinFarAway || isSelectedPinOutsideRadius
                         ? 'text-red-700'
-                        : isSelectedPinOutsideRadius
-                          ? 'text-amber-700'
-                          : 'text-[#0C831F]'
+                        : 'text-[#0C831F]'
                     }`}
                   />
                   <span className="font-extrabold">{deliveryLocationLabel}</span>
                   <span
                     className={`truncate ${
-                      isUnserviceableSelectedPin || isSelectedPinFarAway
+                      isSelectedPinFarAway || isSelectedPinOutsideRadius
                         ? 'text-red-800 font-semibold'
                         : 'text-neutral-700'
                     }`}
@@ -492,20 +482,14 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                 />
               </React.Suspense>
 
-              {(isUnserviceableSelectedPin || isSelectedPinOutsideRadius || isSelectedPinFarAway) && (
+              {(isSelectedPinOutsideRadius || isSelectedPinFarAway) && (
                 <div
                   role="alert"
-                  className={`rounded-xl border px-3 py-2 text-[11px] font-bold leading-snug ${
-                    isUnserviceableSelectedPin || isSelectedPinFarAway
-                      ? 'bg-red-50 border-red-200 text-red-800'
-                      : 'bg-amber-50 border-amber-300 text-amber-900'
-                  }`}
+                  className="rounded-xl border px-3 py-2 text-[11px] font-bold leading-snug bg-red-50 border-red-200 text-red-800"
                 >
                   {isSelectedPinFarAway
-                    ? `This pin looks very far from Kolhapur (~${formatDistanceLabel(pinnedDistanceKm)}). Search your area above or drag the pin back.`
-                    : isUnserviceableSelectedPin
-                      ? `We don't deliver to PIN ${activePinCode} yet. Active Kolhapur PINs: ${deliveryZones.filter((z) => z.active).map((z) => z.pincode).join(', ')}.`
-                      : `Heads up: This pin is ~${formatDistanceLabel(pinnedDistanceKm)} away, beyond our ${storeSettings.deliveryRadiusKm} km radius.`}
+                    ? `This pin looks very far from Kolhapur (~${formatDistanceLabel(pinnedDistanceKm)}). Search your area above or drag the pin inside the green circle.`
+                    : `This pin is ~${formatDistanceLabel(pinnedDistanceKm)} away, outside our ${storeSettings.deliveryRadiusKm} km delivery radius. Move the pin inside the green circle to order.`}
                 </div>
               )}
 
@@ -560,9 +544,9 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                   type="button"
                   onClick={() => {
                     setShowLocationPicker(false);
-                    if (isSelectedPinFarAway || isUnserviceableSelectedPin) {
+                    if (isSelectedPinFarAway || isSelectedPinOutsideRadius) {
                       showToast(
-                        `Location saved — please double-check PIN (${activePinCode}) before ordering.`
+                        `Location is outside our ${storeSettings.deliveryRadiusKm} km delivery radius${activePinCode ? ` (${activePinCode})` : ''}.`
                       );
                     } else if (selectedLocation) {
                       showToast(

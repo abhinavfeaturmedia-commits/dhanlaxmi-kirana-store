@@ -79,7 +79,6 @@ import {
   getLocationSourceBadge,
   getStoreCoords,
   isFarFromStore,
-  resolveActiveDeliveryZone,
 } from '../../utils/location';
 import type { DeliveryAddress, LocationSource, Order, PaymentMethod, Product } from '../../types/commerce';
 
@@ -119,7 +118,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     products,
     coupons,
     wishlistIds,
-    deliveryZones,
     storeSettings,
     savedAddresses,
     selectedPincode,
@@ -257,21 +255,18 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
   const celebratedCodesRef = useRef<Set<string>>(new Set());
 
   const scheduleHeadingId = useId();
-  const activeZoneLeadHours = useMemo(() => {
-    const matched = deliveryZones.find(
-      (z) => z.pincode === form.pincode.trim() && z.active
-    );
-    const mins = matched?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
+  const storeLeadHours = useMemo(() => {
+    const mins = storeSettings.estimatedDeliveryMins;
     return mins && mins > 0 ? mins / 60 : SAME_DAY_MIN_LEAD_HOURS;
-  }, [deliveryZones, form.pincode, storeSettings.estimatedDeliveryMins]);
+  }, [storeSettings.estimatedDeliveryMins]);
   const schedulePlan = useMemo(
     () =>
       generateDeliverySchedulePlan({
         openTime: storeSettings.openTime,
         closeTime: storeSettings.closeTime,
-        minLeadHours: activeZoneLeadHours,
+        minLeadHours: storeLeadHours,
       }),
-    [storeSettings.openTime, storeSettings.closeTime, activeZoneLeadHours]
+    [storeSettings.openTime, storeSettings.closeTime, storeLeadHours]
   );
 
   const [deliverySlot, setDeliverySlot] = useState<'now' | 'schedule'>(() =>
@@ -462,12 +457,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     return () => cleanups.forEach((fn) => fn());
   }, [celebrationOffer, addressDialogOpen, upiModalOpen]);
 
-  const matchedPinZone = useMemo(
-    () => resolveActiveDeliveryZone(deliveryZones, form.pincode),
-    [deliveryZones, form.pincode]
-  );
-  const activeZone = matchedPinZone;
-  const isPincodeServiceable = !validateIndianPincode(form.pincode) || Boolean(matchedPinZone);
   const storeCoords = useMemo(() => getStoreCoords(storeSettings), [storeSettings]);
   const formPinCoords = useMemo(() => getAddressCoords(form), [form]);
   const formDistanceKm = useMemo(
@@ -557,11 +546,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     draftOrderNumber,
   ]);
 
-  const supportedPincodes = useMemo(
-    () => deliveryZones.filter((z) => z.active).map((z) => z.pincode),
-    [deliveryZones]
-  );
-
   const unlockedDealProduct = useMemo(() => {
     const inCart = new Set(cart.map((c) => c.productId));
     return (
@@ -606,7 +590,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     activeCalc.productSavings +
     activeCalc.couponDiscount +
     (activeCalc.deliveryFee === 0 && activeCalc.itemCount > 0
-      ? activeZone?.deliveryFee ?? storeSettings.defaultDeliveryFee
+      ? storeSettings.defaultDeliveryFee
       : 0);
 
   const handleSelectSavedAddress = (addr: DeliveryAddress) => {
@@ -675,7 +659,8 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     validateIndianPhone(form.phone) &&
     Boolean(form.houseFlat.trim() && form.street.trim() && form.area.trim() && form.city.trim()) &&
     validateIndianPincode(form.pincode) &&
-    Boolean(matchedPinZone);
+    Boolean(formPinCoords) &&
+    !isOutsideDeliveryRadius;
 
   const handleProceedToPaymentSheet = async () => {
     setFormError(null);
@@ -699,19 +684,15 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
         setFormError('Please complete your house/flat, street, area, and city.');
       } else if (!validateIndianPincode(form.pincode)) {
         setFormError('Please enter a valid 6-digit PIN code.');
+      } else if (!formPinCoords) {
+        setFormError(
+          `Please pin your exact house on the map (tap Use My Location, Search, or tap the map) so we can verify you are within our ${storeSettings.deliveryRadiusKm} km delivery radius.`
+        );
       } else {
         setFormError(
-          `Sorry, we currently deliver only to PINs ${supportedPincodes.join(', ')} in Kolhapur.`
+          `This pinned spot is ~${formatDistanceLabel(formDistanceKm)} away, outside our ${storeSettings.deliveryRadiusKm} km delivery radius. Move the pin inside the green circle to order.`
         );
       }
-      return;
-    }
-
-    if (storeSettings.enforceDeliveryRadius && isOutsideDeliveryRadius && formDistanceKm !== null) {
-      setFormError(
-        `This pinned spot is about ${formatDistanceLabel(formDistanceKm)} away, beyond our ${storeSettings.deliveryRadiusKm} km delivery radius.`
-      );
-      setAddressDialogOpen(true);
       return;
     }
 
@@ -1904,24 +1885,16 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                         ? `${form.houseFlat}, ${form.street}, ${form.area}, ${form.city} - ${form.pincode}`
                         : 'Tap Change to enter your Kolhapur delivery address'}
                     </p>
-                    {validateIndianPincode(form.pincode) && !matchedPinZone && (
-                      <p className="text-[10.5px] font-bold text-red-700">
-                        PIN {form.pincode} is outside our Kolhapur service zone ({supportedPincodes.join(', ')})
+                    {!formPinCoords && (
+                      <p className="text-[10.5px] font-bold text-amber-800">
+                        Tap Change to drop your map pin (we deliver within {storeSettings.deliveryRadiusKm} km of store).
                       </p>
                     )}
                     {(isOutsideDeliveryRadius || isFormPinFarAway) && (
-                      <p
-                        className={`text-[10.5px] font-bold ${
-                          storeSettings.enforceDeliveryRadius || isFormPinFarAway
-                            ? 'text-red-700'
-                            : 'text-amber-800'
-                        }`}
-                      >
+                      <p className="text-[10.5px] font-bold text-red-700">
                         {isFormPinFarAway
                           ? `This pin looks very far from Kolhapur (~${formatDistanceLabel(formDistanceKm)}). Please double-check your pin.`
-                          : storeSettings.enforceDeliveryRadius
-                            ? `Pin is beyond our ${storeSettings.deliveryRadiusKm} km delivery radius.`
-                            : `Heads up: Pin looks beyond ${storeSettings.deliveryRadiusKm} km from our shop.`}
+                          : `Pin is ~${formatDistanceLabel(formDistanceKm)} away — outside our ${storeSettings.deliveryRadiusKm} km delivery radius.`}
                       </p>
                     )}
                   </div>
@@ -2729,7 +2702,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                 Delivery Address (Kolhapur)
               </h1>
               <p className="text-[11px] text-neutral-500">
-                Delivering to PINs: {supportedPincodes.join(', ')}
+                Delivering anywhere within <strong className="text-[#0C831F]">{storeSettings.deliveryRadiusKm} km</strong> of {storeSettings.storeName}
               </p>
             </div>
             <button
@@ -2997,7 +2970,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                   maxLength={6}
                   inputMode="numeric"
                   autoComplete="postal-code"
-                  aria-invalid={form.pincode.length === 6 && !isPincodeServiceable}
+                  aria-invalid={form.pincode.length === 6 && !validateIndianPincode(form.pincode)}
                   placeholder="PIN Code (e.g. 416012) *"
                   value={form.pincode}
                   onChange={(e) => {
@@ -3010,9 +2983,9 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                   }}
                   className="blinkit-input w-full rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] px-3 py-2.5 font-mono-num"
                 />
-                {form.pincode.length === 6 && !matchedPinZone && (
+                {form.pincode.length === 6 && !validateIndianPincode(form.pincode) && (
                   <p className="text-[11px] font-bold text-red-700">
-                    PIN {form.pincode} is not currently serviceable. Choose from {supportedPincodes.join(', ')}.
+                    Enter a valid 6-digit Indian PIN code.
                   </p>
                 )}
               </div>

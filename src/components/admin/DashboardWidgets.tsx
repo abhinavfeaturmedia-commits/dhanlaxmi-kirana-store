@@ -83,8 +83,7 @@ export const StorePulseBanner: React.FC<{
           {isOpen ? 'Store Live' : storeSettings.holidayMode ? 'Holiday Mode' : 'Delivery Paused'}
         </span>
         <span className="text-neutral-600 font-medium">
-          {storeSettings.openTime}–{storeSettings.closeTime} · {activeZonesCount} PIN zone
-          {activeZonesCount === 1 ? '' : 's'} · {activeCouponsCount} active coupon
+          {storeSettings.openTime}–{storeSettings.closeTime} · {storeSettings.deliveryRadiusKm} km radius · {activeCouponsCount} active coupon
           {activeCouponsCount === 1 ? '' : 's'}
         </span>
       </div>

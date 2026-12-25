@@ -15,7 +15,6 @@ import {
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { formatINR } from '../../utils/pricing';
-import { resolveActiveDeliveryZone } from '../../utils/location';
 import { ProductVisual } from '../ProductVisual';
 import { ProductCard } from './ProductCard';
 import { CATEGORY_GROUPS, type Category, type Product } from '../../types/commerce';
@@ -54,8 +53,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
     coupons,
     recipes,
     storeSettings,
-    deliveryZones,
-    selectedPincode,
     vegOnlyPreference,
     bookmarkedRecipeIds,
     toggleBookmarkRecipe,
@@ -68,8 +65,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
   const [bannerIdx, setBannerIdx] = useState(0);
   const [bannerAnnouncement, setBannerAnnouncement] = useState('');
 
-  const activeZone = resolveActiveDeliveryZone(deliveryZones, selectedPincode);
-  const etaMins = activeZone?.estimatedMins ?? storeSettings.estimatedDeliveryMins;
+  const etaMins = storeSettings.estimatedDeliveryMins;
 
   const activeBanners = useMemo(
     () => banners.filter((b) => b.active).sort((a, b) => a.sortOrder - b.sortOrder),
@@ -339,7 +335,7 @@ export const HomeView: React.FC<HomeViewProps> = ({
                 <span>
                   Free delivery above{' '}
                   <strong className="text-neutral-950 tabular-nums">
-                    {formatINR(activeZone?.freeDeliveryThreshold ?? storeSettings.freeDeliveryThreshold)}
+                    {formatINR(storeSettings.freeDeliveryThreshold)}
                   </strong>
                 </span>
               </div>

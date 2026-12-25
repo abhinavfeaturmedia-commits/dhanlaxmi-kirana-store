@@ -41,7 +41,6 @@ import {
   getLocationSourceBadge,
   getStoreCoords,
   isFarFromStore,
-  resolveActiveDeliveryZone,
 } from '../../utils/location';
 import type { LocationSource, SavedAddress } from '../../types/commerce';
 import { PWAInstallButton } from '../PWAControls';
@@ -139,7 +138,6 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     savedAddresses,
     saveAddress,
     deleteAddress,
-    deliveryZones,
     selectedAddressId,
     applyDeliverySelection,
     orders,
@@ -294,7 +292,6 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     resetNewAddr();
   };
 
-  const newAddrZone = resolveActiveDeliveryZone(deliveryZones, newAddr.pincode);
   const newAddrDistanceKm = getAddressDistanceKm(newAddr, storeSettings);
   const isNewAddrFar = isFarFromStore(newAddrDistanceKm, storeSettings.deliveryRadiusKm);
   const isNewAddrOutsideRadius = Boolean(
@@ -952,20 +949,14 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                       />
                     </div>
                   </div>
-                  {((newAddr.pincode.length === 6 && !newAddrZone) || isNewAddrOutsideRadius || isNewAddrFar) && (
+                  {(isNewAddrOutsideRadius || isNewAddrFar) && (
                     <p
                       role="status"
-                      className={`rounded-xl border px-3 py-2 text-[11px] font-semibold ${
-                        isNewAddrFar || (newAddr.pincode.length === 6 && !newAddrZone)
-                          ? 'bg-red-50 border-red-200 text-red-800'
-                          : 'bg-amber-50 border-amber-300 text-amber-900'
-                      }`}
+                      className="rounded-xl border px-3 py-2 text-[11px] font-semibold bg-red-50 border-red-200 text-red-800"
                     >
                       {isNewAddrFar
                         ? `Heads up: Dropped pin looks very far from Kolhapur (~${formatDistanceLabel(newAddrDistanceKm)}).`
-                        : newAddr.pincode.length === 6 && !newAddrZone
-                          ? `Heads up: PIN ${newAddr.pincode} is not currently in our active delivery zones (${deliveryZones.filter((z) => z.active).map((z) => z.pincode).join(', ')}).`
-                          : `Heads up: Dropped pin is ~${formatDistanceLabel(newAddrDistanceKm)} away (beyond ${storeSettings.deliveryRadiusKm} km radius).`}
+                        : `Heads up: Dropped pin is ~${formatDistanceLabel(newAddrDistanceKm)} away (outside our ${storeSettings.deliveryRadiusKm} km delivery radius).`}
                     </p>
                   )}
                   <div className="flex justify-end gap-2">

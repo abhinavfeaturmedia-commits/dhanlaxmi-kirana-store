@@ -172,13 +172,21 @@ test('Server enforces Google-only auth, removed OTP/wallet, hidden cost prices, 
     });
     assert.equal(unauthOrder.status, 401);
 
-    // 4. Reject out-of-zone PIN & ignore tampered ₹1 amount / spoofed upiId on create-order
-    const badPinVal = await fetch(`${baseUrl}/api/orders/validate`, {
+    // 4. Radius-only delivery: allow any valid 6-digit PIN when no pin is sent, reject out-of-radius coords,
+    // and ignore tampered ₹1 amount / spoofed upiId on create-order
+    const anyPinNoCoordsVal = await fetch(`${baseUrl}/api/orders/validate`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ cartItems, pincode: '400001' }),
     });
-    assert.equal(badPinVal.status, 400);
+    assert.equal(anyPinNoCoordsVal.status, 200);
+
+    const outOfRadiusVal = await fetch(`${baseUrl}/api/orders/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cartItems, pincode: '400001', lat: 18.5204, lng: 73.8567 }),
+    });
+    assert.equal(outOfRadiusVal.status, 400);
 
     const payIntentRes = await fetch(`${baseUrl}/api/payments/create-order`, {
       method: 'POST',
@@ -922,6 +930,7 @@ test('Enforces delivery radius pre-payment, rejects Null Island rider pins, sync
     ];
 
     // 1. Owner saves settings with invalid storeLat/storeLng/radius -> sanitized cleanly & keeps real Kolhapur coords
+    // Also set enforceDeliveryRadius=false to prove radius delivery is ALWAYS enforced regardless of legacy flag.
     const badSettingsRes = await fetch(`${baseUrl}/api/admin/settings`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
@@ -929,7 +938,7 @@ test('Enforces delivery radius pre-payment, rejects Null Island rider pins, sync
         storeLat: 0,
         storeLng: 0,
         deliveryRadiusKm: -5,
-        enforceDeliveryRadius: true,
+        enforceDeliveryRadius: false,
       }),
     });
     assert.equal(badSettingsRes.status, 200);
@@ -939,7 +948,22 @@ test('Enforces delivery radius pre-payment, rejects Null Island rider pins, sync
     assert.ok(badSettingsBody.storeSettings.storeLat > 16 && badSettingsBody.storeSettings.storeLat < 17);
     assert.ok(badSettingsBody.storeSettings.storeLng > 74 && badSettingsBody.storeSettings.storeLng < 75);
     assert.ok(badSettingsBody.storeSettings.deliveryRadiusKm >= 0.5);
-    assert.equal(badSettingsBody.storeSettings.enforceDeliveryRadius, true);
+
+    // 1b. Any valid 6-digit PIN (even unlisted 416008) inside the store radius is ACCEPTED!
+    const unlistedPinValidate = await fetch(`${baseUrl}/api/orders/validate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
+      body: JSON.stringify({
+        cartItems,
+        pincode: '416008',
+        lat: 16.6951,
+        lng: 74.2165,
+      }),
+    });
+    assert.equal(unlistedPinValidate.status, 200);
+    const unlistedPinJson = (await unlistedPinValidate.json()) as { valid: boolean; isOutsideRadius?: boolean };
+    assert.equal(unlistedPinJson.valid, true);
+    assert.equal(unlistedPinJson.isOutsideRadius, false);
 
     // 2. /api/orders/validate and /api/payments/create-order block out-of-radius pins BEFORE payment (Pune coords!)
     const puneCoords = { lat: 18.5204, lng: 73.8567 };

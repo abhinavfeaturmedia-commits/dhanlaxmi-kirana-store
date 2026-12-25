@@ -5,7 +5,6 @@ import { findBestEligibleCoupon, formatINR } from '../../utils/pricing';
 import {
   formatDistanceLabel,
   getAddressDistanceKm,
-  resolveActiveDeliveryZone,
 } from '../../utils/location';
 import { ProductVisual } from '../ProductVisual';
 
@@ -31,8 +30,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     updateCartQty,
     removeFromCart,
     storeSettings,
-    deliveryZones,
-    selectedPincode,
     selectedLocation,
   } = useStore();
   const [couponInput, setCouponInput] = useState(cartCouponCode);
@@ -51,9 +48,6 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [open, onClose]);
 
-  const activeZone = resolveActiveDeliveryZone(deliveryZones, selectedPincode);
-  const isUnserviceablePin =
-    /^[1-9][0-9]{5}$/.test((selectedPincode || '').trim()) && !activeZone;
   const pinnedDistKm = selectedLocation
     ? getAddressDistanceKm(selectedLocation, storeSettings)
     : null;
@@ -92,7 +86,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
   );
   const freeDeliveryThreshold = Math.max(
     1,
-    activeZone?.freeDeliveryThreshold ?? storeSettings.freeDeliveryThreshold ?? 299
+    storeSettings.freeDeliveryThreshold ?? 299
   );
   const freeDeliveryProgress = Math.min(
     100,
@@ -104,7 +98,7 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
     cartSummary.productSavings +
     cartSummary.couponDiscount +
     (cartSummary.deliveryFee === 0 && cartSummary.itemCount > 0
-      ? activeZone?.deliveryFee ?? storeSettings.defaultDeliveryFee
+      ? storeSettings.defaultDeliveryFee
       : 0);
 
   const handleApplyCoupon = (e: React.FormEvent) => {
@@ -143,18 +137,12 @@ export const CartDrawer: React.FC<CartDrawerProps> = ({
           </button>
         </div>
 
-        {(isUnserviceablePin || isPinnedBeyondRadius) && (
+        {isPinnedBeyondRadius && (
           <div
             role="status"
-            className={`px-4 py-2 text-[11px] font-bold border-b ${
-              isUnserviceablePin
-                ? 'bg-red-50 border-red-200 text-red-800'
-                : 'bg-amber-50 border-amber-200 text-amber-900'
-            }`}
+            className="px-4 py-2 text-[11px] font-bold border-b bg-red-50 border-red-200 text-red-800"
           >
-            {isUnserviceablePin
-              ? `PIN ${selectedPincode} is outside our delivery area. Active PINs: ${deliveryZones.filter((z) => z.active).map((z) => z.pincode).join(', ')}.`
-              : `Your pinned location is ~${formatDistanceLabel(pinnedDistKm)} away (beyond ${storeSettings.deliveryRadiusKm} km radius).`}
+            Your pinned location is ~{formatDistanceLabel(pinnedDistKm)} away (outside our {storeSettings.deliveryRadiusKm} km delivery radius). Move your pin inside the green circle before ordering.
           </div>
         )}
 

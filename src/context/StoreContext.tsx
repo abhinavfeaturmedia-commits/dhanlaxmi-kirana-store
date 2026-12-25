@@ -731,7 +731,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       }
       if (data.banners?.length) setBanners(data.banners);
       if (data.coupons?.length) setCoupons(data.coupons);
-      if (data.deliveryZones?.length) setDeliveryZones(data.deliveryZones);
+      if (Array.isArray(data.deliveryZones)) setDeliveryZones(data.deliveryZones);
       if (data.storeSettings?.storeName) setStoreSettings(data.storeSettings);
       if (data.restockDemandCounts) setRestockDemandCounts(data.restockDemandCounts);
       if (data.catalogVersion) {
