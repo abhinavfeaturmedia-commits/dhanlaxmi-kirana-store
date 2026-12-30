@@ -60,6 +60,7 @@ import type {
   StoreSettings,
 } from '../types/commerce';
 import type { DashboardAnalyticsResult, DashboardDateRange } from '../utils/dashboardAnalytics';
+import type { BarcodeLookupResponse } from '../utils/barcode';
 import {
   normalizeIndianPhone,
   type DriverOrderView,
@@ -281,6 +282,7 @@ interface StoreContextValue {
     file: Blob,
     folder?: 'products' | 'categories' | 'banners'
   ) => Promise<{ url: string; key: string }>;
+  lookupProductBarcode: (rawCode: string) => Promise<BarcodeLookupResponse>;
 
   // Customer experience state
   cart: CartItem[];
@@ -2995,6 +2997,33 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     [buildAuthHeaders]
   );
 
+  const lookupProductBarcode = useCallback(
+    async (rawCode: string): Promise<BarcodeLookupResponse> => {
+      const headers = await buildAuthHeaders();
+      const res = await fetch('/api/admin/barcode-lookup', {
+        method: 'POST',
+        headers,
+        credentials: 'same-origin',
+        body: JSON.stringify({ rawCode }),
+      });
+      const data = await parseApiJsonResponse<Record<string, unknown>>(
+        res,
+        'Barcode lookup failed. Please check your connection and try again.'
+      );
+      if (!res.ok) {
+        const errMsg =
+          typeof data.error === 'string'
+            ? data.error
+            : typeof data.message === 'string'
+              ? data.message
+              : 'Barcode lookup failed.';
+        throw new Error(errMsg);
+      }
+      return data as unknown as BarcodeLookupResponse;
+    },
+    [buildAuthHeaders]
+  );
+
   const value: StoreContextValue = {
     user,
     authReady,
@@ -3034,6 +3063,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     fetchAdminMovementsPage,
     fetchAdminOverviewMetrics,
     uploadMediaImage,
+    lookupProductBarcode,
     cart,
     cartCouponCode,
     selectedPincode,

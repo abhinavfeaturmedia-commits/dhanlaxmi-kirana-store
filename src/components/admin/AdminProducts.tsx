@@ -1,7 +1,11 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Archive, Edit2, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
+import { Archive, Edit2, Loader2, Plus, ScanBarcode, Search, Trash2, Upload, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { ARTWORK_PRESETS } from '../../data/storeConfig';
+import {
+  makeSkuFromBarcode,
+  type BarcodeProductSuggestion,
+} from '../../utils/barcode';
 import {
   calculateDiscountPercent,
   formatINR,
@@ -15,6 +19,8 @@ import { PaginationBar } from '../ui/PaginationBar';
 import { SelectDropdown } from '../ui/SelectDropdown';
 import { ImageUploadControl } from './ImageUploadControl';
 import type { Product, ProductVariant } from '../../types/commerce';
+
+const BarcodeScannerDialog = React.lazy(() => import('./BarcodeScannerDialog'));
 
 const UNIT_PRESETS = ['100g', '250g', '500g', '1kg', '2kg', '5kg', '500ml', '1 litre', '1 piece', '1 pack'];
 
@@ -74,6 +80,10 @@ export const AdminProducts: React.FC = () => {
   const editDialogRef = useRef<HTMLDialogElement>(null);
   const editTitleId = useId();
   const [productError, setProductError] = useState<string | null>(null);
+  const [scanNotice, setScanNotice] = useState<string | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const [scannerInitialCode, setScannerInitialCode] = useState<string | null>(null);
+  const [scannerTarget, setScannerTarget] = useState<'toolbar' | 'editing'>('toolbar');
   const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<Product | null>(null);
   const [deletingProduct, setDeletingProduct] = useState(false);
   const [savingProduct, setSavingProduct] = useState(false);
@@ -148,6 +158,7 @@ export const AdminProducts: React.FC = () => {
     const onClose = () => {
       dlg.returnValue = '';
       setEditing(null);
+      setScanNotice(null);
     };
     dlg.addEventListener('close', onClose);
     return () => dlg.removeEventListener('close', onClose);
@@ -193,7 +204,8 @@ export const AdminProducts: React.FC = () => {
       return (
         p.name.toLowerCase().includes(q) ||
         p.brand.toLowerCase().includes(q) ||
-        p.sku.toLowerCase().includes(q)
+        p.sku.toLowerCase().includes(q) ||
+        Boolean(p.barcode?.toLowerCase().includes(q))
       );
     });
   }, [products, search, catFilter, showArchived]);
@@ -206,6 +218,8 @@ export const AdminProducts: React.FC = () => {
 
   const startNewProduct = () => {
     const now = new Date().toISOString();
+    setProductError(null);
+    setScanNotice(null);
     setEditing({
       id: '',
       name: '',
@@ -236,6 +250,114 @@ export const AdminProducts: React.FC = () => {
       createdAt: now,
       updatedAt: now,
     });
+  };
+
+  const openScanner = (target: 'toolbar' | 'editing', initialCode: string | null = null) => {
+    setScannerTarget(target);
+    setScannerInitialCode(initialCode);
+    setScannerOpen(true);
+  };
+
+  const handleApplyBarcodeSuggestion = (
+    suggestion: BarcodeProductSuggestion,
+    usePhoto: boolean
+  ) => {
+    const mergeAliases = (existing?: string[], incoming?: string[]) =>
+      Array.from(new Set([...(existing || []), ...(incoming || [])])).slice(0, 20);
+
+    setProductError(null);
+
+    if (scannerTarget === 'editing' && editing) {
+      setEditing((prev) => {
+        if (!prev) return prev;
+        const nextUnit = suggestion.unit || prev.unit;
+        const nextMrp =
+          typeof suggestion.mrp === 'number' && suggestion.mrp > 0 ? suggestion.mrp : prev.mrp;
+        const nextSelling =
+          typeof suggestion.mrp === 'number' &&
+          suggestion.mrp > 0 &&
+          (prev.sellingPrice === 0 || prev.sellingPrice > suggestion.mrp)
+            ? suggestion.mrp
+            : prev.sellingPrice;
+        const nextSku =
+          !prev.id && suggestion.barcode && /^DK-\d{4}$/.test(prev.sku)
+            ? makeSkuFromBarcode(suggestion.barcode)
+            : prev.sku;
+        const nextVariants =
+          prev.variants.length === 1
+            ? [
+                {
+                  ...prev.variants[0],
+                  label: nextUnit,
+                  mrp: nextMrp,
+                  sellingPrice: nextSelling,
+                },
+              ]
+            : prev.variants;
+
+        return {
+          ...prev,
+          barcode: suggestion.barcode || prev.barcode,
+          sku: nextSku,
+          name: suggestion.name || prev.name,
+          brand: suggestion.brand || prev.brand,
+          description: suggestion.description || prev.description,
+          categoryId: suggestion.categoryId || prev.categoryId,
+          dietaryType: suggestion.dietaryType || prev.dietaryType,
+          unit: nextUnit,
+          mrp: nextMrp,
+          sellingPrice: nextSelling,
+          imageUrl: usePhoto && suggestion.imageUrl ? suggestion.imageUrl : prev.imageUrl,
+          searchAliases: mergeAliases(prev.searchAliases, suggestion.searchAliases),
+          variants: nextVariants,
+        };
+      });
+      setScanNotice(
+        suggestion.name
+          ? `Auto-filled from barcode ${suggestion.barcode}. Double-check printed MRP, Selling Price & Stock before saving.`
+          : `Barcode ${suggestion.barcode} saved! Enter any missing name, printed MRP & Stock below.`
+      );
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const unit = suggestion.unit || '1 pack';
+    const mrp = typeof suggestion.mrp === 'number' && suggestion.mrp > 0 ? suggestion.mrp : 0;
+    setEditing({
+      id: '',
+      name: suggestion.name || '',
+      description: suggestion.description || '',
+      categoryId: suggestion.categoryId || categories[0]?.id || 'cat-fruits-veg',
+      brand: suggestion.brand || '',
+      sku: makeSkuFromBarcode(suggestion.barcode),
+      barcode: suggestion.barcode,
+      imageUrl: usePhoto && suggestion.imageUrl ? suggestion.imageUrl : '',
+      unit,
+      mrp,
+      purchasePrice: 0,
+      sellingPrice: mrp,
+      taxPercent: 5,
+      stockQty: 10,
+      minStockThreshold: 5,
+      variants: [{ id: 'v-1', label: unit, mrp, sellingPrice: mrp, stockQty: 10 }],
+      tags: [],
+      dietaryType: suggestion.dietaryType || 'veg',
+      attributeBadges: [],
+      searchAliases: suggestion.searchAliases || [],
+      subcategory: '',
+      isPopular: false,
+      isBestSeller: false,
+      isFeaturedOffer: false,
+      active: true,
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+    setScanNotice(
+      suggestion.name
+        ? `Scanned ${suggestion.name} (${suggestion.barcode})! Verify printed MRP, Selling Price, Purchase Price & Stock, then save.`
+        : `Barcode ${suggestion.barcode} filled! Enter Name, Brand, printed MRP & Stock once — future scans will load instantly from your store.`
+    );
   };
 
   const handleSaveProduct = async (e: React.FormEvent) => {
@@ -326,6 +448,14 @@ export const AdminProducts: React.FC = () => {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openScanner('toolbar', null)}
+            className="apple-btn-secondary inline-flex items-center gap-1.5 rounded-full px-4 py-2.5 text-xs font-bold min-h-[40px] cursor-pointer border-[#0C831F]/35 text-[#0A6B19] hover:bg-[#F0F9F1]"
+          >
+            <ScanBarcode className="w-4 h-4" aria-hidden="true" />
+            Scan Barcode / QR
+          </button>
           <button
             type="button"
             onClick={() => setShowBulkModal(true)}
@@ -557,6 +687,22 @@ export const AdminProducts: React.FC = () => {
             </div>
 
             <div className="p-4 sm:p-6 overflow-y-auto space-y-5 text-xs bg-[#F8FAFC]/60">
+              {scanNotice && (
+                <div
+                  role="status"
+                  className="rounded-xl bg-[#EFF6FF] border border-[#2563EB]/25 p-3 text-blue-950 font-semibold flex items-start justify-between gap-2"
+                >
+                  <span>{scanNotice}</span>
+                  <button
+                    type="button"
+                    aria-label="Dismiss scan notice"
+                    onClick={() => setScanNotice(null)}
+                    className="p-0.5 text-blue-900 hover:text-blue-950 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              )}
               {productError && (
                 <div role="alert" className="rounded-xl bg-red-50 border border-red-200 p-3 text-red-800 font-semibold">
                   {productError}
@@ -610,7 +756,7 @@ export const AdminProducts: React.FC = () => {
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label htmlFor="prod-edit-category" className="block font-semibold text-neutral-700 mb-1.5">
                       Category *
@@ -637,17 +783,37 @@ export const AdminProducts: React.FC = () => {
                       className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm font-mono-num"
                     />
                   </div>
-                  <div>
+                  <div className="sm:col-span-2">
                     <label htmlFor="prod-edit-barcode" className="block font-semibold text-neutral-700 mb-1.5">
-                      Barcode
+                      Barcode / QR Code
                     </label>
-                    <input
-                      id="prod-edit-barcode"
-                      type="text"
-                      value={editing.barcode || ''}
-                      onChange={(e) => setEditing({ ...editing, barcode: e.target.value })}
-                      className="apple-input w-full rounded-xl px-3.5 py-2.5 text-sm font-mono-num"
-                    />
+                    <div className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+                      <input
+                        id="prod-edit-barcode"
+                        type="text"
+                        placeholder="Scan or type EAN / UPC (e.g. 8903553535437)"
+                        value={editing.barcode || ''}
+                        onChange={(e) => setEditing({ ...editing, barcode: e.target.value })}
+                        className="apple-input flex-1 min-w-[180px] rounded-xl px-3.5 py-2.5 text-sm font-mono-num"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => openScanner('editing', null)}
+                        className="apple-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold cursor-pointer min-h-[42px] border-[#0C831F]/35 text-[#0A6B19] hover:bg-[#F0F9F1] shrink-0"
+                      >
+                        <ScanBarcode className="w-4 h-4" aria-hidden="true" />
+                        <span>Scan</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!editing.barcode?.trim()}
+                        onClick={() => openScanner('editing', editing.barcode?.trim() || null)}
+                        className="apple-btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-bold cursor-pointer min-h-[42px] disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
+                      >
+                        <Search className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Lookup</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </fieldset>
@@ -1215,6 +1381,25 @@ export const AdminProducts: React.FC = () => {
           }
         }}
       />
+      {scannerOpen && (
+        <React.Suspense fallback={null}>
+          <BarcodeScannerDialog
+            open={scannerOpen}
+            initialCode={scannerInitialCode}
+            hasExistingPhoto={Boolean(scannerTarget === 'editing' && editing?.imageUrl)}
+            onClose={() => {
+              setScannerOpen(false);
+              setScannerInitialCode(null);
+            }}
+            onOpenExistingProduct={(existingProd) => {
+              setProductError(null);
+              setScanNotice(`Opened existing product (${existingProd.barcode || existingProd.sku}) for quick price/stock updates.`);
+              setEditing(existingProd);
+            }}
+            onApplySuggestion={handleApplyBarcodeSuggestion}
+          />
+        </React.Suspense>
+      )}
     </div>
   );
 };

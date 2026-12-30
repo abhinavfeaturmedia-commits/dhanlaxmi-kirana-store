@@ -55,6 +55,7 @@ export const SCHEMA_STATEMENTS: readonly string[] = [
   `CREATE INDEX IF NOT EXISTS idx_products_cat_active ON products(archived, active, category_id)`,
   `CREATE INDEX IF NOT EXISTS idx_products_featured ON products(archived, active, is_popular, is_best_seller, is_featured_offer)`,
   `CREATE INDEX IF NOT EXISTS idx_products_sku ON products(sku)`,
+  `CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode)`,
   `CREATE INDEX IF NOT EXISTS idx_products_low_stock ON products(archived, stock_qty, min_stock_threshold)`,
 
   `CREATE TABLE IF NOT EXISTS banners (

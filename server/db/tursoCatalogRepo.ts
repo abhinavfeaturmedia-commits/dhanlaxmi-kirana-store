@@ -122,6 +122,15 @@ export class TursoCatalogRepo {
     return res.rows.map(rowToCoupon);
   }
 
+  public async getCategories(): Promise<Category[]> {
+    await ensureDatabaseReady(this.db);
+    const res = await this.db.execute({
+      sql: `SELECT * FROM categories ORDER BY sort_order ASC`,
+      args: [],
+    });
+    return res.rows.map(rowToCategory);
+  }
+
   public async getAllStaff(): Promise<StaffMember[]> {
     await ensureDatabaseReady(this.db);
     const res = await this.db.execute({ sql: `SELECT * FROM staff`, args: [] });
@@ -299,6 +308,20 @@ export class TursoCatalogRepo {
       args: clean,
     });
     return res.rows.map(rowToProduct);
+  }
+
+  public async findProductByBarcodeCandidates(candidates: string[]): Promise<Product | null> {
+    await ensureDatabaseReady(this.db);
+    const clean = Array.from(
+      new Set(candidates.map((c) => c.trim()).filter((c) => c.length > 0 && c.length <= 64))
+    ).slice(0, 10);
+    if (clean.length === 0) return null;
+    const placeholders = clean.map(() => '?').join(', ');
+    const res = await this.db.execute({
+      sql: `SELECT * FROM products WHERE barcode IN (${placeholders}) ORDER BY archived ASC, updated_at DESC LIMIT 1`,
+      args: clean,
+    });
+    return res.rows.length > 0 ? rowToProduct(res.rows[0]) : null;
   }
 
   public async resolveStaffActor(authUser: {

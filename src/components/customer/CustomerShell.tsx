@@ -6,7 +6,6 @@ import {
   ChevronRight,
   Grid2x2,
   Home,
-  Loader2,
   MapPin,
   MessageCircle,
   Mic,
@@ -20,10 +19,16 @@ import {
 import { useStore } from '../../context/StoreContext';
 import { formatINR } from '../../utils/pricing';
 import {
+  evaluateDeliveryEligibility,
+  readLocationPromptState,
+  shouldAutoPromptLocation,
+  writeLocationPromptState,
+} from '../../utils/deliveryEligibility';
+import {
   formatDistanceLabel,
   getAddressDistanceKm,
-  getStoreCoords,
-  isFarFromStore,
+  reverseGeocodeNominatim,
+  sanitizeCoords,
 } from '../../utils/location';
 import { HomeView } from './HomeView';
 import { CategoryView } from './CategoryView';
@@ -35,12 +40,14 @@ import { OrderTrackingView } from './OrderTrackingView';
 import { CustomerAccountView } from './CustomerAccountView';
 import { ProductDetailModal } from './ProductDetailModal';
 import { GoogleLoginDialog } from './GoogleLoginDialog';
+import {
+  LocationEligibilityDialog,
+  type LocationDialogView,
+} from './LocationEligibilityDialog';
 import { OfflineIndicator, PWAInstallButton } from '../PWAControls';
 import { ProductVisual } from '../ProductVisual';
 import { StoreLogo } from '../StoreLogo';
-import type { LocationSource, Product } from '../../types/commerce';
-
-const LocationPinPicker = React.lazy(() => import('../maps/LocationPinPicker'));
+import type { Product } from '../../types/commerce';
 
 export type CustomerTab =
   | 'home'
@@ -95,13 +102,11 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
     savedAddresses,
     products,
     storeSettings,
-    selectedPincode,
     selectedLocation,
     selectedAddressId,
     setSelectedLocation,
     setSelectedPincode,
     setSelectedAddressId,
-    applyDeliverySelection,
     cartSummary,
     categories,
     wishlistIds,
@@ -119,8 +124,17 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
   const [loginOpen, setLoginOpen] = useState(false);
   const [inspectedProduct, setInspectedProduct] = useState<Product | null>(null);
   const [trackedOrderId, setTrackedOrderId] = useState<string | null>(initialUrlState.orderId);
-  const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [locationDialogOpen, setLocationDialogOpen] = useState(false);
+  const [locationDialogView, setLocationDialogView] = useState<LocationDialogView>('welcome');
+  const [locationDialogNotice, setLocationDialogNotice] = useState<string | null>(null);
   const [isStickyBarStuck, setIsStickyBarStuck] = useState(false);
+  const autoPromptCheckedRef = useRef(false);
+  const selectedLocationRef = useRef(selectedLocation);
+  selectedLocationRef.current = selectedLocation;
+  const storeSettingsRef = useRef(storeSettings);
+  storeSettingsRef.current = storeSettings;
+  const cartSummaryRef = useRef(cartSummary);
+  cartSummaryRef.current = cartSummary;
 
   useEffect(() => {
     if (initialUrlState.productId && !inspectedProduct && products.length > 0) {
@@ -227,20 +241,16 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
   }, [tab]);
 
   const isLoggedIn = Boolean(user);
-  const storeCoords = getStoreCoords(storeSettings);
-  const pinnedDistanceKm = selectedLocation
-    ? getAddressDistanceKm(
-        { lat: selectedLocation.lat, lng: selectedLocation.lng, distanceKm: selectedLocation.distanceKm },
-        storeSettings
-      )
-    : null;
-  const activePinCode = (selectedLocation?.pincode || selectedPincode || '').trim();
-  const isSelectedPinOutsideRadius = Boolean(
-    pinnedDistanceKm !== null &&
-      storeSettings.deliveryRadiusKm > 0 &&
-      pinnedDistanceKm > storeSettings.deliveryRadiusKm
-  );
-  const isSelectedPinFarAway = isFarFromStore(pinnedDistanceKm, storeSettings.deliveryRadiusKm);
+  const eligibility = evaluateDeliveryEligibility({
+    storeSettings,
+    location: selectedLocation,
+    cartItemCount: cartSummary.itemCount,
+    cartDeliveryFee: cartSummary.deliveryFee,
+    freeDeliveryRemaining: cartSummary.freeDeliveryRemaining,
+  });
+  const pinnedDistanceKm = eligibility.distanceKm;
+  const isSelectedPinOutsideRadius = eligibility.status === 'outside_radius';
+  const isSelectedPinFarAway = eligibility.status === 'far_from_store';
   const matchedSavedAddr =
     (selectedAddressId ? savedAddresses.find((a) => a.id === selectedAddressId) : undefined) ||
     (selectedLocation
@@ -262,13 +272,181 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
           matchedSavedAddr?.area ||
           `${selectedLocation.lat.toFixed(4)}, ${selectedLocation.lng.toFixed(4)}`,
         pinnedDistanceKm !== null ? `~${formatDistanceLabel(pinnedDistanceKm)}` : '',
-        isSelectedPinOutsideRadius ? `outside ${storeSettings.deliveryRadiusKm} km` : '',
       ]
         .filter(Boolean)
         .join(' · ')
     : matchedSavedAddr
       ? `${matchedSavedAddr.area} (${matchedSavedAddr.pincode})`
-      : `Tap to pin location (within ${storeSettings.deliveryRadiusKm} km)`;
+      : 'Tap to set your location';
+
+  const headerEligibilityPillClass =
+    eligibility.tone === 'info'
+      ? 'bg-[#2563EB] text-white'
+      : eligibility.tone === 'success'
+        ? 'bg-[#0C831F] text-white'
+        : eligibility.tone === 'danger'
+          ? 'bg-red-600 text-white'
+          : eligibility.tone === 'warning'
+            ? 'bg-amber-500 text-white'
+            : 'bg-white/95 text-[#0A6B19] border border-[#0C831F]/25';
+
+  // Polite arrival prompt: asks once after homepage paints, or quietly locates if GPS already granted.
+  useEffect(() => {
+    if (autoPromptCheckedRef.current) return;
+    if (tab !== 'home' || loginOpen || cartOpen || inspectedProduct) return;
+
+    if (selectedLocationRef.current) {
+      autoPromptCheckedRef.current = true;
+      return;
+    }
+    const savedPromptState = readLocationPromptState();
+    if (!shouldAutoPromptLocation(savedPromptState)) {
+      autoPromptCheckedRef.current = true;
+      return;
+    }
+
+    let cancelled = false;
+    let timerId: number | null = null;
+
+    const scheduleWelcomePrompt = () => {
+      timerId = window.setTimeout(() => {
+        if (cancelled || autoPromptCheckedRef.current || selectedLocationRef.current || tabRef.current !== 'home') {
+          return;
+        }
+        autoPromptCheckedRef.current = true;
+        setLocationDialogNotice(null);
+        setLocationDialogView('welcome');
+        setLocationDialogOpen(true);
+      }, 450);
+    };
+
+    const quietLocate = () => {
+      if (cancelled || autoPromptCheckedRef.current) return;
+      autoPromptCheckedRef.current = true;
+      if (typeof navigator === 'undefined' || !navigator.geolocation) return;
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          if (cancelled || selectedLocationRef.current) return;
+          const clean = sanitizeCoords(pos.coords.latitude, pos.coords.longitude);
+          if (!clean) return;
+          const liveSettings = storeSettingsRef.current;
+          const liveCart = cartSummaryRef.current;
+          const est = getAddressDistanceKm({ lat: clean.lat, lng: clean.lng }, liveSettings);
+          setSelectedAddressId(null);
+          setSelectedLocation({
+            lat: clean.lat,
+            lng: clean.lng,
+            distanceKm: est ?? undefined,
+            locationSource: 'gps',
+            label: 'GPS',
+          });
+          const liveResult = evaluateDeliveryEligibility({
+            storeSettings: liveSettings,
+            location: clean,
+            cartItemCount: liveCart.itemCount,
+            cartDeliveryFee: liveCart.deliveryFee,
+            freeDeliveryRemaining: liveCart.freeDeliveryRemaining,
+          });
+          showToast(
+            liveResult.distanceLabel
+              ? `${liveResult.badgeLabel} (~${liveResult.distanceLabel} away)`
+              : liveResult.badgeLabel
+          );
+          void reverseGeocodeNominatim(clean.lat, clean.lng).then((detected) => {
+            if (cancelled || !detected) return;
+            setSelectedLocation((prev) =>
+              prev && Math.abs(prev.lat - clean.lat) < 1e-4 && Math.abs(prev.lng - clean.lng) < 1e-4
+                ? {
+                    ...prev,
+                    street: detected.street || '',
+                    area: detected.area || '',
+                    city: detected.city || 'Kolhapur',
+                    ...(detected.pincode ? { pincode: detected.pincode } : {}),
+                  }
+                : prev
+            );
+            if (detected.pincode && /^[1-9][0-9]{5}$/.test(detected.pincode)) {
+              setSelectedPincode(detected.pincode);
+            }
+          });
+        },
+        () => {
+          // Stay silent on background arrival auto-detect failures.
+        },
+        { enableHighAccuracy: false, timeout: 8000, maximumAge: 60000 }
+      );
+    };
+
+    const runCheck = async () => {
+      try {
+        if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+          const status = await navigator.permissions.query({
+            name: 'geolocation' as PermissionName,
+          });
+          if (cancelled || selectedLocationRef.current) return;
+          if (status.state === 'granted') {
+            quietLocate();
+            return;
+          }
+          if (status.state === 'denied') {
+            autoPromptCheckedRef.current = true;
+            return;
+          }
+        }
+      } catch {
+        // Browsers without geolocation permission query fall through to welcome dialog.
+      }
+      if (!cancelled) {
+        scheduleWelcomePrompt();
+      }
+    };
+
+    void runCheck();
+
+    return () => {
+      cancelled = true;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [tab, loginOpen, cartOpen, inspectedProduct, setSelectedAddressId, setSelectedLocation, setSelectedPincode, showToast]);
+
+  const handleOpenLocationDialog = async () => {
+    if (selectedLocation) {
+      setLocationDialogNotice(null);
+      setLocationDialogView('result');
+      setLocationDialogOpen(true);
+      return;
+    }
+    try {
+      if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+        const status = await navigator.permissions.query({
+          name: 'geolocation' as PermissionName,
+        });
+        if (status.state === 'denied') {
+          setLocationDialogNotice(
+            'Location permission is blocked in your browser. Search your area or drop a pin on the map to check free delivery!'
+          );
+          setLocationDialogView('map');
+          setLocationDialogOpen(true);
+          return;
+        }
+      }
+    } catch {
+      // Ignore unsupported Permissions API
+    }
+    setLocationDialogNotice(null);
+    setLocationDialogView('welcome');
+    setLocationDialogOpen(true);
+  };
+
+  const handleLocationDialogClose = useCallback(
+    (meta: { didSetLocation: boolean; reason?: 'dismissed' | 'denied' }) => {
+      setLocationDialogOpen(false);
+      if (!meta.didSetLocation) {
+        writeLocationPromptState(meta.reason === 'denied' ? 'denied' : 'dismissed');
+      }
+    },
+    []
+  );
 
   const handleOpenCategory = (catId: string) => {
     setSelectedCategoryIdState(catId);
@@ -346,9 +524,9 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
 
               <button
                 type="button"
-                aria-expanded={showLocationPicker}
-                onClick={() => setShowLocationPicker((v) => !v)}
-                className="group text-left mt-0.5 block w-full max-w-md cursor-pointer"
+                aria-haspopup="dialog"
+                onClick={() => void handleOpenLocationDialog()}
+                className="group text-left mt-0.5 block w-full max-w-lg cursor-pointer"
               >
                 <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                   <span className="text-lg sm:text-xl font-extrabold text-neutral-950 leading-none tracking-tight">
@@ -358,29 +536,32 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
                     Order 3h+ prior · 7-day slots
                   </span>
                 </span>
-                <span className="mt-1 inline-flex items-center gap-1 text-xs font-bold text-neutral-900 max-w-full">
-                  <MapPin
-                    className={`w-3.5 h-3.5 shrink-0 ${
-                      isSelectedPinFarAway || isSelectedPinOutsideRadius
-                        ? 'text-red-700'
-                        : 'text-[#0C831F]'
-                    }`}
-                  />
-                  <span className="font-extrabold">{deliveryLocationLabel}</span>
-                  <span
-                    className={`truncate ${
-                      isSelectedPinFarAway || isSelectedPinOutsideRadius
-                        ? 'text-red-800 font-semibold'
-                        : 'text-neutral-700'
-                    }`}
-                  >
-                    - {deliveryLocationSummary}
+                <span className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs font-bold text-neutral-900 max-w-full">
+                  <span className="inline-flex items-center gap-1 min-w-0 max-w-full">
+                    <MapPin
+                      className={`w-3.5 h-3.5 shrink-0 ${
+                        isSelectedPinFarAway || isSelectedPinOutsideRadius
+                          ? 'text-red-700'
+                          : 'text-[#0C831F]'
+                      }`}
+                    />
+                    <span className="font-extrabold shrink-0">{deliveryLocationLabel}</span>
+                    <span
+                      className={`truncate ${
+                        isSelectedPinFarAway || isSelectedPinOutsideRadius
+                          ? 'text-red-800 font-semibold'
+                          : 'text-neutral-700'
+                      }`}
+                    >
+                      - {deliveryLocationSummary}
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5 text-neutral-800 shrink-0 transition-transform duration-200 group-hover:translate-y-0.5" />
                   </span>
-                  <ChevronDown
-                    className={`w-3.5 h-3.5 text-neutral-800 shrink-0 transition-transform duration-200 ${
-                      showLocationPicker ? 'rotate-180' : ''
-                    }`}
-                  />
+                  <span
+                    className={`inline-flex items-center rounded-full px-2 py-0.5 text-[10px] font-extrabold whitespace-nowrap tabular-nums shadow-2xs ${headerEligibilityPillClass}`}
+                  >
+                    {eligibility.badgeLabel}
+                  </span>
                 </span>
               </button>
             </div>
@@ -417,150 +598,6 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
               </button>
             </div>
           </div>
-
-          {/* Expandable Map Pin Location Picker */}
-          {showLocationPicker && (
-            <div className="max-w-7xl mx-auto px-3.5 sm:px-6 pb-3.5 pt-2.5 border-t border-black/[0.07] space-y-2.5 animate-popover-in">
-              <React.Suspense
-                fallback={
-                  <div className="rounded-2xl border border-black/[0.08] bg-white/90 p-5 flex items-center justify-center gap-2 text-xs font-semibold text-neutral-600 h-48">
-                    <Loader2 className="w-4 h-4 animate-spin text-[#0C831F]" />
-                    <span>Loading free OpenStreetMap pin picker...</span>
-                  </div>
-                }
-              >
-                <LocationPinPicker
-                  value={
-                    selectedLocation
-                      ? { lat: selectedLocation.lat, lng: selectedLocation.lng }
-                      : null
-                  }
-                  storeCoords={storeCoords}
-                  deliveryRadiusKm={storeSettings.deliveryRadiusKm}
-                  heightClassName="h-48 sm:h-56"
-                  title="Drop Your Delivery Pin"
-                  subtitle="Search your Kolhapur area, tap Use My Location, or slide the green pin onto your gate."
-                  gpsButtonLabel="Use My Location"
-                  ariaLabel="Choose your delivery location pin on map"
-                  onClear={() => {
-                    applyDeliverySelection({
-                      location: null,
-                      addressId: null,
-                    });
-                  }}
-                  onChange={(coords, source: LocationSource) => {
-                    const est = getAddressDistanceKm(
-                      { lat: coords.lat, lng: coords.lng },
-                      storeSettings
-                    );
-                    // Fresh pin always clears old street/area/pincode/addressId so locations never mix!
-                    setSelectedAddressId(null);
-                    setSelectedLocation({
-                      lat: coords.lat,
-                      lng: coords.lng,
-                      distanceKm: est ?? undefined,
-                      locationSource: source,
-                      label: 'PINNED',
-                    });
-                  }}
-                  onAddressDetected={(detected) => {
-                    setSelectedLocation((prev) =>
-                      prev
-                        ? {
-                            ...prev,
-                            street: detected.street || '',
-                            area: detected.area || '',
-                            city: detected.city || 'Kolhapur',
-                            ...(detected.pincode ? { pincode: detected.pincode } : {}),
-                          }
-                        : prev
-                    );
-                    if (detected.pincode && /^[1-9][0-9]{5}$/.test(detected.pincode)) {
-                      setSelectedPincode(detected.pincode);
-                    }
-                  }}
-                />
-              </React.Suspense>
-
-              {(isSelectedPinOutsideRadius || isSelectedPinFarAway) && (
-                <div
-                  role="alert"
-                  className="rounded-xl border px-3 py-2 text-[11px] font-bold leading-snug bg-red-50 border-red-200 text-red-800"
-                >
-                  {isSelectedPinFarAway
-                    ? `This pin looks very far from Kolhapur (~${formatDistanceLabel(pinnedDistanceKm)}). Search your area above or drag the pin inside the green circle.`
-                    : `This pin is ~${formatDistanceLabel(pinnedDistanceKm)} away, outside our ${storeSettings.deliveryRadiusKm} km delivery radius. Move the pin inside the green circle to order.`}
-                </div>
-              )}
-
-              {savedAddresses.length > 0 && (
-                <div className="space-y-1.5">
-                  <p className="text-[11px] font-extrabold text-neutral-800">Saved Addresses</p>
-                  <div className="flex flex-wrap gap-2">
-                    {savedAddresses.map((addr) => {
-                      const isActive = matchedSavedAddr?.id === addr.id;
-                      return (
-                        <button
-                          key={addr.id}
-                          type="button"
-                          onClick={() => {
-                            applyDeliverySelection({
-                              pincode: addr.pincode,
-                              addressId: addr.id,
-                              location:
-                                addr.lat !== undefined && addr.lng !== undefined
-                                  ? {
-                                      lat: addr.lat,
-                                      lng: addr.lng,
-                                      distanceKm: addr.distanceKm,
-                                      locationSource: addr.locationSource,
-                                      label: addr.label || 'Home',
-                                      street: addr.street,
-                                      area: addr.area,
-                                      city: addr.city,
-                                      pincode: addr.pincode,
-                                    }
-                                  : null,
-                            });
-                            setShowLocationPicker(false);
-                            showToast(`Delivering to ${addr.label || 'Home'} — ${addr.area}`);
-                          }}
-                          className={`rounded-full px-3 py-1.5 text-xs font-bold border cursor-pointer ${
-                            isActive
-                              ? 'bg-[#F0F9F1] border-[#0C831F] text-[#0C831F]'
-                              : 'bg-white border-black/[0.1] text-neutral-800 hover:border-[#0C831F]'
-                          }`}
-                        >
-                          {addr.label || 'Home'} · {addr.area}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowLocationPicker(false);
-                    if (isSelectedPinFarAway || isSelectedPinOutsideRadius) {
-                      showToast(
-                        `Location is outside our ${storeSettings.deliveryRadiusKm} km delivery radius${activePinCode ? ` (${activePinCode})` : ''}.`
-                      );
-                    } else if (selectedLocation) {
-                      showToast(
-                        `Location pinned: ${selectedLocation.area || selectedLocation.street || 'Exact map pin'}`
-                      );
-                    }
-                  }}
-                  className="rounded-full bg-[#0C831F] px-4 py-1.5 text-xs font-extrabold text-white hover:bg-[#0A6B19] cursor-pointer"
-                >
-                  Confirm Location
-                </button>
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -905,6 +942,12 @@ export const CustomerShell: React.FC<CustomerShellProps> = ({
       <GoogleLoginDialog
         open={loginOpen}
         onClose={() => setLoginOpen(false)}
+      />
+      <LocationEligibilityDialog
+        open={locationDialogOpen}
+        initialView={locationDialogView}
+        initialNotice={locationDialogNotice}
+        onClose={handleLocationDialogClose}
       />
       <OfflineIndicator />
 

@@ -581,7 +581,16 @@ export const LocationPinPicker: React.FC<LocationPinPickerProps> = ({
 
       {/* Free OpenStreetMap Place / Area / PIN Search (uses role="search" div to stay safe inside parent <form>s) */}
       {showSearch && (
-        <div className="space-y-1.5">
+        <div
+          className="space-y-1.5"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && searchResults.length > 0) {
+              e.preventDefault();
+              e.stopPropagation();
+              setSearchResults([]);
+            }
+          }}
+        >
           <div role="search" aria-label="Search Kolhapur area or landmark" className="flex items-center gap-1.5">
             <div className="relative flex-1 min-w-0">
               <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
