@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { ArrowDown, ArrowUp, Edit2, Loader2, Plus, Trash2, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { GENERATED_IMAGES } from '../../data/seedCatalog';
+import { ARTWORK_PRESETS } from '../../data/storeConfig';
 import { makeCategorySlug } from '../../utils/pricing';
 import { AppleSwitch } from '../ui/AppleSwitch';
 import { ConfirmDialog } from '../ui/ConfirmDialog';
@@ -11,18 +11,18 @@ import { CATEGORY_GROUPS, type Category } from '../../types/commerce';
 
 const CATEGORY_IMAGES = [
   { label: 'Default Category Icon', url: '' },
-  { label: 'Fruits & Vegetables', url: GENERATED_IMAGES.fruitsVeg },
-  { label: 'Dairy & Bakery', url: GENERATED_IMAGES.dairyBakery },
-  { label: 'Staples & Pantry', url: GENERATED_IMAGES.heroStaples },
-  { label: 'Spices & Masalas', url: GENERATED_IMAGES.spicesMasalas },
-  { label: 'Snacks & Beverages', url: GENERATED_IMAGES.snacksBeverages },
-  { label: 'Biscuits & Chocolates', url: GENERATED_IMAGES.biscuitsChocolates },
-  { label: 'Beverages & Tea', url: GENERATED_IMAGES.beverages },
-  { label: 'Personal Care', url: GENERATED_IMAGES.personalCare },
-  { label: 'Cleaning & Laundry', url: GENERATED_IMAGES.cleaningProducts },
-  { label: 'Household & Tissue', url: GENERATED_IMAGES.householdTissue },
-  { label: 'Baby Care', url: GENERATED_IMAGES.babyCare },
-  { label: 'Frozen & Quick Foods', url: GENERATED_IMAGES.frozenFoods },
+  { label: 'Fruits & Vegetables', url: ARTWORK_PRESETS.fruitsVeg },
+  { label: 'Dairy & Bakery', url: ARTWORK_PRESETS.dairyBakery },
+  { label: 'Staples & Pantry', url: ARTWORK_PRESETS.heroStaples },
+  { label: 'Spices & Masalas', url: ARTWORK_PRESETS.spicesMasalas },
+  { label: 'Snacks & Beverages', url: ARTWORK_PRESETS.snacksBeverages },
+  { label: 'Biscuits & Chocolates', url: ARTWORK_PRESETS.biscuitsChocolates },
+  { label: 'Beverages & Tea', url: ARTWORK_PRESETS.beverages },
+  { label: 'Personal Care', url: ARTWORK_PRESETS.personalCare },
+  { label: 'Cleaning & Laundry', url: ARTWORK_PRESETS.cleaningProducts },
+  { label: 'Household & Tissue', url: ARTWORK_PRESETS.householdTissue },
+  { label: 'Baby Care', url: ARTWORK_PRESETS.babyCare },
+  { label: 'Frozen & Quick Foods', url: ARTWORK_PRESETS.frozenFoods },
 ];
 
 export const AdminCategories: React.FC = () => {

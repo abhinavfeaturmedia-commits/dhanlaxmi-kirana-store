@@ -82,17 +82,6 @@ export interface Category {
   updatedAt: string;
 }
 
-export interface RecipeIdea {
-  id: string;
-  title: string;
-  cuisine: string;
-  prepMins: number;
-  imageUrl: string;
-  productIds: string[];
-  tag: string;
-  dietaryType: 'veg' | 'non_veg';
-}
-
 export interface Brand {
   id: string;
   name: string;

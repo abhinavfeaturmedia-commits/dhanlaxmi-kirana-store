@@ -2,38 +2,38 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeDashboardAnalytics } from './dashboardAnalytics';
 import {
-  SEED_CATEGORIES,
-  SEED_COUPONS,
-  SEED_CUSTOMERS,
-  SEED_DELIVERY_ZONES,
-  SEED_MOVEMENTS,
-  SEED_ORDERS,
-  SEED_PAYMENTS,
-  SEED_PRODUCTS,
-  SEED_STORE_SETTINGS,
-} from '../data/seedCatalog';
+  TEST_CATEGORIES,
+  TEST_COUPONS,
+  TEST_CUSTOMERS,
+  TEST_DELIVERY_ZONES,
+  TEST_MOVEMENTS,
+  TEST_ORDERS,
+  TEST_PAYMENTS,
+  TEST_PRODUCTS,
+  TEST_STORE_SETTINGS,
+} from '../test/fixtures';
 
 const FIXED_NOW = new Date('2026-12-06T12:00:00.000Z');
 
 test('computes consistent 7-day KPIs and revenue series that sum to exact revenue', () => {
   const result = computeDashboardAnalytics({
-    orders: SEED_ORDERS,
-    products: SEED_PRODUCTS,
-    categories: SEED_CATEGORIES,
-    payments: SEED_PAYMENTS,
+    orders: TEST_ORDERS,
+    products: TEST_PRODUCTS,
+    categories: TEST_CATEGORIES,
+    payments: TEST_PAYMENTS,
     refunds: [],
-    customers: SEED_CUSTOMERS,
-    deliveryZones: SEED_DELIVERY_ZONES,
-    coupons: SEED_COUPONS,
-    movements: SEED_MOVEMENTS,
-    storeSettings: SEED_STORE_SETTINGS,
+    customers: TEST_CUSTOMERS,
+    deliveryZones: TEST_DELIVERY_ZONES,
+    coupons: TEST_COUPONS,
+    movements: TEST_MOVEMENTS,
+    storeSettings: TEST_STORE_SETTINGS,
     range: '7d',
     customStart: '2026-12-01',
     customEnd: '2026-12-06',
     now: FIXED_NOW,
   });
 
-  // All 4 seed orders are between Dec 4 and Dec 6: 400.5 + 470 + 583 + 348 = 1801.5
+  // All 4 test orders are between Dec 4 and Dec 6: 400.5 + 470 + 583 + 348 = 1801.5
   assert.equal(result.kpis.revenue, 1801.5);
   assert.equal(result.kpis.totalOrders, 4);
   assert.equal(result.kpis.pendingOrders, 2);
@@ -54,23 +54,23 @@ test('computes consistent 7-day KPIs and revenue series that sum to exact revenu
 
 test('supports hourly bucketing when Today or Yesterday is selected', () => {
   const todayResult = computeDashboardAnalytics({
-    orders: SEED_ORDERS,
-    products: SEED_PRODUCTS,
-    categories: SEED_CATEGORIES,
-    payments: SEED_PAYMENTS,
+    orders: TEST_ORDERS,
+    products: TEST_PRODUCTS,
+    categories: TEST_CATEGORIES,
+    payments: TEST_PAYMENTS,
     refunds: [],
-    customers: SEED_CUSTOMERS,
-    deliveryZones: SEED_DELIVERY_ZONES,
-    coupons: SEED_COUPONS,
-    movements: SEED_MOVEMENTS,
-    storeSettings: SEED_STORE_SETTINGS,
+    customers: TEST_CUSTOMERS,
+    deliveryZones: TEST_DELIVERY_ZONES,
+    coupons: TEST_COUPONS,
+    movements: TEST_MOVEMENTS,
+    storeSettings: TEST_STORE_SETTINGS,
     range: 'today',
     customStart: '2026-12-01',
     customEnd: '2026-12-06',
     now: FIXED_NOW,
   });
 
-  // Dec 6 has DK-1042 (400.5) and DK-1041 (470) = 870.5
+  // Dec 6 has TST-1042 (400.5) and TST-1041 (470) = 870.5
   assert.equal(todayResult.kpis.revenue, 870.5);
   assert.equal(todayResult.kpis.totalOrders, 2);
   assert.equal(todayResult.revenueSeries.length, 6);
@@ -80,16 +80,16 @@ test('supports hourly bucketing when Today or Yesterday is selected', () => {
 
 test('computes category breakdown, payment mix, zones, coupons, and inventory health', () => {
   const result = computeDashboardAnalytics({
-    orders: SEED_ORDERS,
-    products: SEED_PRODUCTS,
-    categories: SEED_CATEGORIES,
-    payments: SEED_PAYMENTS,
+    orders: TEST_ORDERS,
+    products: TEST_PRODUCTS,
+    categories: TEST_CATEGORIES,
+    payments: TEST_PAYMENTS,
     refunds: [],
-    customers: SEED_CUSTOMERS,
-    deliveryZones: SEED_DELIVERY_ZONES,
-    coupons: SEED_COUPONS,
-    movements: SEED_MOVEMENTS,
-    storeSettings: SEED_STORE_SETTINGS,
+    customers: TEST_CUSTOMERS,
+    deliveryZones: TEST_DELIVERY_ZONES,
+    coupons: TEST_COUPONS,
+    movements: TEST_MOVEMENTS,
+    storeSettings: TEST_STORE_SETTINGS,
     range: '7d',
     customStart: '2026-12-01',
     customEnd: '2026-12-06',
@@ -97,7 +97,7 @@ test('computes category breakdown, payment mix, zones, coupons, and inventory he
   });
 
   assert.ok(result.categoryBreakdown.length >= 4);
-  assert.ok(result.topProducts.length >= 6);
+  assert.ok(result.topProducts.length >= 5);
   assert.equal(result.paymentBreakdown.length, 3); // UPI, UPI_QR, COD
   assert.equal(result.kpis.pendingCollectionAmount, 470);
   assert.equal(result.zoneBreakdown.length, 2); // 416012 and 416002
@@ -108,16 +108,16 @@ test('computes category breakdown, payment mix, zones, coupons, and inventory he
 
 test('handles long custom ranges (> 45 days) with weekly aggregation summing exact revenue', () => {
   const longRange = computeDashboardAnalytics({
-    orders: SEED_ORDERS,
-    products: SEED_PRODUCTS,
-    categories: SEED_CATEGORIES,
-    payments: SEED_PAYMENTS,
+    orders: TEST_ORDERS,
+    products: TEST_PRODUCTS,
+    categories: TEST_CATEGORIES,
+    payments: TEST_PAYMENTS,
     refunds: [],
-    customers: SEED_CUSTOMERS,
-    deliveryZones: SEED_DELIVERY_ZONES,
-    coupons: SEED_COUPONS,
-    movements: SEED_MOVEMENTS,
-    storeSettings: SEED_STORE_SETTINGS,
+    customers: TEST_CUSTOMERS,
+    deliveryZones: TEST_DELIVERY_ZONES,
+    coupons: TEST_COUPONS,
+    movements: TEST_MOVEMENTS,
+    storeSettings: TEST_STORE_SETTINGS,
     range: 'custom',
     customStart: '2026-10-01',
     customEnd: '2026-12-09',
@@ -132,24 +132,24 @@ test('handles long custom ranges (> 45 days) with weekly aggregation summing exa
 
 test('subtracts partial and full refunds from net revenue and filters pending collections by range', () => {
   const ordersWithRefunds = [
-    { ...SEED_ORDERS[0], refundedAmount: 100 },
-    { ...SEED_ORDERS[1], paymentStatus: 'refunded' as const, refundedAmount: SEED_ORDERS[1].grandTotal },
+    { ...TEST_ORDERS[0], refundedAmount: 100 },
+    { ...TEST_ORDERS[1], paymentStatus: 'refunded' as const, refundedAmount: TEST_ORDERS[1].grandTotal },
   ];
   const res = computeDashboardAnalytics({
     orders: ordersWithRefunds,
-    products: SEED_PRODUCTS,
-    categories: SEED_CATEGORIES,
-    payments: SEED_PAYMENTS,
+    products: TEST_PRODUCTS,
+    categories: TEST_CATEGORIES,
+    payments: TEST_PAYMENTS,
     refunds: [],
-    customers: SEED_CUSTOMERS,
-    deliveryZones: SEED_DELIVERY_ZONES,
-    coupons: SEED_COUPONS,
-    movements: SEED_MOVEMENTS,
-    storeSettings: SEED_STORE_SETTINGS,
+    customers: TEST_CUSTOMERS,
+    deliveryZones: TEST_DELIVERY_ZONES,
+    coupons: TEST_COUPONS,
+    movements: TEST_MOVEMENTS,
+    storeSettings: TEST_STORE_SETTINGS,
     range: 'all',
     customStart: '2026-10-01',
     customEnd: '2026-12-09',
     now: FIXED_NOW,
   });
-  assert.equal(res.kpis.revenue, SEED_ORDERS[0].grandTotal - 100);
+  assert.equal(res.kpis.revenue, TEST_ORDERS[0].grandTotal - 100);
 });

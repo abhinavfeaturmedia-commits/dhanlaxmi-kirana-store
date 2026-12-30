@@ -1,13 +1,9 @@
 import type { Client, InValue } from '@libsql/client/web';
 import {
-  SEED_BANNERS,
-  SEED_CATEGORIES,
-  SEED_DELIVERY_ZONES,
-  SEED_PRODUCTS,
-  SEED_STAFF,
-  SEED_STORE_SETTINGS,
+  DEFAULT_OWNERS,
+  DEFAULT_STORE_SETTINGS,
   isBootstrappedOwnerEmail,
-} from '../../src/data/seedCatalog.ts';
+} from '../../src/data/storeConfig.ts';
 import {
   makeCategorySlug,
   normalizeProductPricingAndStock,
@@ -110,8 +106,8 @@ export class TursoCatalogRepo {
       sql: `SELECT data_json FROM store_settings WHERE id = 'default' LIMIT 1`,
       args: [],
     });
-    if (res.rows.length === 0) return { ...SEED_STORE_SETTINGS };
-    return safeJsonParse<StoreSettings>(res.rows[0].data_json, { ...SEED_STORE_SETTINGS });
+    if (res.rows.length === 0) return { ...DEFAULT_STORE_SETTINGS };
+    return safeJsonParse<StoreSettings>(res.rows[0].data_json, { ...DEFAULT_STORE_SETTINGS });
   }
 
   public async getDeliveryZones(): Promise<DeliveryZone[]> {
@@ -180,14 +176,14 @@ export class TursoCatalogRepo {
     return {
       products: prodRes.rows.map((r) => toPublicProduct(rowToProduct(r))),
       totalProducts: Number(prodCountRes.rows[0]?.cnt ?? prodRes.rows.length),
-      categories: catRes.rows.length > 0 ? catRes.rows.map(rowToCategory) : SEED_CATEGORIES.filter((c) => c.active),
-      banners: banRes.rows.length > 0 ? banRes.rows.map(rowToBanner) : SEED_BANNERS.filter((b) => b.active),
+      categories: catRes.rows.map(rowToCategory),
+      banners: banRes.rows.map(rowToBanner),
       coupons: cpnRes.rows.map(rowToCoupon),
-      deliveryZones: zoneRes.rows.length > 0 ? zoneRes.rows.map(rowToDeliveryZone) : SEED_DELIVERY_ZONES.filter((z) => z.active),
+      deliveryZones: zoneRes.rows.map(rowToDeliveryZone),
       storeSettings:
         setRes.rows.length > 0
-          ? safeJsonParse<StoreSettings>(setRes.rows[0].data_json, SEED_STORE_SETTINGS)
-          : SEED_STORE_SETTINGS,
+          ? safeJsonParse<StoreSettings>(setRes.rows[0].data_json, DEFAULT_STORE_SETTINGS)
+          : DEFAULT_STORE_SETTINGS,
       restockDemandCounts,
       restockedNotices: notRes.rows.map((r) => ({
         productId: String(r.product_id),
@@ -315,7 +311,7 @@ export class TursoCatalogRepo {
     const email = authUser.email.trim().toLowerCase();
     if (!authUser.emailVerified || !email) return null;
     if (isBootstrappedOwnerEmail(email)) {
-      const matchedOwner = SEED_STAFF.find((s) => s.email.toLowerCase() === email);
+      const matchedOwner = DEFAULT_OWNERS.find((s) => s.email.toLowerCase() === email);
       return {
         uid: authUser.uid,
         email,

@@ -55,7 +55,6 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
     gatewayOrderId: string;
     upiUri: string;
     isDemoMode: boolean;
-    demoSettlementToken?: { paymentId: string; signature: string };
   } | null>(null);
 
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -152,7 +151,6 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
         gatewayOrderId?: string;
         upiUri?: string;
         isDemoMode?: boolean;
-        demoSettlementToken?: { paymentId: string; signature: string };
       }>(r))
       .then((data) => {
         if (!active || !data?.gatewayOrderId) return;
@@ -160,7 +158,6 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
           gatewayOrderId: data.gatewayOrderId,
           upiUri: data.upiUri || fallbackExactUpiUri,
           isDemoMode: Boolean(data.isDemoMode),
-          demoSettlementToken: data.demoSettlementToken,
         });
       })
       .catch(() => {
@@ -242,9 +239,9 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
     if (submitting) return;
     setError(null);
 
-    if (cleanUtr.length > 0 && !validateUpiUtr(cleanUtr)) {
+    if (!validateUpiUtr(cleanUtr)) {
       setUtrTouched(true);
-      setError('Enter a valid 12-digit UPI UTR / Reference number, or leave it blank.');
+      setError('Enter the 12-digit UPI UTR / Reference number from the customer payment receipt, or collect Cash.');
       return;
     }
 
@@ -265,11 +262,8 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
             gatewayOrderId: qrIntent?.gatewayOrderId,
             orderNumber: order.orderNumber,
             expectedAmount: exactAmount,
-            utrNumber: cleanUtr || undefined,
+            utrNumber: cleanUtr,
             driverId: driver.driverId,
-            driverConfirmed: true,
-            paymentId: !cleanUtr ? qrIntent?.demoSettlementToken?.paymentId : undefined,
-            signature: !cleanUtr ? qrIntent?.demoSettlementToken?.signature : undefined,
           }),
         });
         const verifyData = await parseApiJsonResponse<{
@@ -567,13 +561,13 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
                     )}
                   </div>
 
-                  {/* Optional 12-digit UTR from customer confirmation */}
+                  {/* Required 12-digit UTR from customer confirmation */}
                   <div className="space-y-1">
                     <label htmlFor={utrInputId} className="block text-xs font-bold text-neutral-800">
-                      Customer 12-Digit UPI UTR / Ref No. (Optional)
+                      Customer 12-Digit UPI UTR / Ref No. <span aria-hidden="true" className="text-red-600">*</span>
                     </label>
                     <span className="block text-[11px] text-neutral-500">
-                      Check the payment confirmation on customer&apos;s phone and enter UTR if visible
+                      Check the payment confirmation on customer&apos;s phone and enter the 12-digit UTR
                     </span>
                     <input
                       id={utrInputId}
@@ -594,7 +588,7 @@ export const CodPaymentModal: React.FC<CodPaymentModalProps> = ({
                     />
                     {showUtrError && (
                       <p className="text-xs font-semibold text-red-700">
-                        UTR must be exactly 12 digits (or leave empty to confirm visually).
+                        UTR must be exactly 12 digits from the customer payment receipt.
                       </p>
                     )}
                   </div>

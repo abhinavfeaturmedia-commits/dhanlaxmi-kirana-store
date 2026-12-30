@@ -17,17 +17,9 @@ import {
 } from 'firebase/auth';
 import { auth, googleProvider } from '../firebase';
 import {
-  SEED_BANNERS,
-  SEED_BRANDS,
-  SEED_CATEGORIES,
-  SEED_COUPONS,
-  SEED_DELIVERY_ZONES,
-  SEED_ORDERS,
-  SEED_PRODUCTS,
-  SEED_RECIPES,
-  SEED_STORE_SETTINGS,
+  DEFAULT_STORE_SETTINGS,
   isBootstrappedOwnerEmail,
-} from '../data/seedCatalog';
+} from '../data/storeConfig';
 import {
   calculateCartTotals,
   canTransitionOrderStatus,
@@ -61,7 +53,6 @@ import type {
   PaymentRecord,
   Product,
   ProductPageResponse,
-  RecipeIdea,
   RefundRecord,
   SavedAddress,
   StaffMember,
@@ -80,8 +71,6 @@ import {
   sanitizeLocationSource,
 } from '../utils/location';
 
-const SEED_ORDER_IDS = new Set(SEED_ORDERS.map((o) => o.id));
-
 const STORAGE_KEYS = {
   cart: 'dhanlaxmi_kirana_cart_v1',
   coupon: 'dhanlaxmi_kirana_coupon_v1',
@@ -95,7 +84,6 @@ const STORAGE_KEYS = {
   notifyOutOfStock: 'dhanlaxmi_kirana_notify_v1',
   vegOnly: 'dhanlaxmi_kirana_veg_only_v1',
   appearance: 'dhanlaxmi_kirana_appearance_v1',
-  bookmarkedRecipes: 'dhanlaxmi_kirana_recipes_v1',
   deliveryDriverSession: 'dhanlaxmi_kirana_delivery_session_v1',
   driverToken: 'dhanlaxmi_kirana_driver_token_v1',
 } as const;
@@ -197,7 +185,7 @@ function sanitizeStoredAddresses(rawList: SavedAddress[]): SavedAddress[] {
 }
 
 export interface PaymentGatewayHealth {
-  paymentMode: 'live_razorpay' | 'isolated_demo';
+  paymentMode: 'live_razorpay' | 'manual_upi';
   razorpayKeyId: string | null;
   storeUpiId: string;
 }
@@ -295,7 +283,6 @@ interface StoreContextValue {
   ) => Promise<{ url: string; key: string }>;
 
   // Customer experience state
-  recipes: RecipeIdea[];
   cart: CartItem[];
   cartCouponCode: string;
   selectedPincode: string;
@@ -307,7 +294,6 @@ interface StoreContextValue {
   notifyOutOfStockIds: string[];
   vegOnlyPreference: boolean;
   appearanceMode: 'light' | 'dark';
-  bookmarkedRecipeIds: string[];
   totalLifetimeSavings: number;
   deliveryDriverSession: DeliveryDriverSession | null;
   cartSummary: CartCalculationResult;
@@ -330,12 +316,10 @@ interface StoreContextValue {
   removeFromCart: (productId: string, variantId: string) => void;
   clearCart: () => void;
   reorderFromOrder: (order: Order) => void;
-  addRecipeToCart: (recipeId: string) => void;
   toggleWishlist: (productId: string) => void;
   toggleNotifyOutOfStock: (productId: string) => void;
   setVegOnlyPreference: (vegOnly: boolean) => void;
   setAppearanceMode: (mode: 'light' | 'dark') => void;
-  toggleBookmarkRecipe: (recipeId: string) => void;
   deliverySignInWithPin: (
     phone: string,
     pin: string
@@ -478,28 +462,23 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const [paymentHealth, setPaymentHealth] = useState<PaymentGatewayHealth>({
-    paymentMode: 'isolated_demo',
+    paymentMode: 'manual_upi',
     razorpayKeyId: null,
-    storeUpiId: SEED_STORE_SETTINGS.upiId,
+    storeUpiId: DEFAULT_STORE_SETTINGS.upiId,
   });
 
-  // Catalog state
-  const [categories, setCategories] = useState<Category[]>(SEED_CATEGORIES);
-  const [brands] = useState<Brand[]>(SEED_BRANDS);
-  const [products, setProducts] = useState<Product[]>(() =>
-    SEED_PRODUCTS.map(normalizeProductPricingAndStock)
-  );
-  const [banners, setBanners] = useState<Banner[]>(SEED_BANNERS);
-  const [coupons, setCoupons] = useState<Coupon[]>(SEED_COUPONS);
-  const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>(SEED_DELIVERY_ZONES);
-  const [storeSettings, setStoreSettings] = useState<StoreSettings>(SEED_STORE_SETTINGS);
+  // Catalog state (loaded live from Turso SQL — zero bundled mock inventory)
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [brands] = useState<Brand[]>([]);
+  const [products, setProducts] = useState<Product[]>([]);
+  const [banners, setBanners] = useState<Banner[]>([]);
+  const [coupons, setCoupons] = useState<Coupon[]>([]);
+  const [deliveryZones, setDeliveryZones] = useState<DeliveryZone[]>([]);
+  const [storeSettings, setStoreSettings] = useState<StoreSettings>(DEFAULT_STORE_SETTINGS);
   const [restockDemandCounts, setRestockDemandCounts] = useState<Record<string, number>>({});
 
-  // Operations state (empty for anonymous visitors — populated only after role-verified API/Firestore load)
-  const [orders, setOrders] = useState<Order[]>(() => {
-    const saved = readStorage<Order[]>(STORAGE_KEYS.orders, []);
-    return saved.filter((o) => !SEED_ORDER_IDS.has(o.id));
-  });
+  // Operations state (empty for anonymous visitors — populated only after role-verified API load)
+  const [orders, setOrders] = useState<Order[]>(() => readStorage<Order[]>(STORAGE_KEYS.orders, []));
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
   const [refunds, setRefunds] = useState<RefundRecord[]>([]);
   const [customers, setCustomers] = useState<CustomerRecord[]>([]);
@@ -549,9 +528,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [appearanceMode, setAppearanceModeState] = useState<'light' | 'dark'>(() =>
     readStorage<'light' | 'dark'>(STORAGE_KEYS.appearance, 'light')
   );
-  const [bookmarkedRecipeIds, setBookmarkedRecipeIds] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.bookmarkedRecipes, [])
-  );
   const [storedDeliverySession, setStoredDeliverySession] =
     useState<DeliveryDriverSession | null>(() =>
       readStorage<DeliveryDriverSession | null>(STORAGE_KEYS.deliveryDriverSession, null)
@@ -564,7 +540,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const cartRef = useRef<CartItem[]>(cart);
   cartRef.current = cart;
   const [dbCounts, setDbCounts] = useState({
-    totalProducts: SEED_PRODUCTS.length,
+    totalProducts: 0,
     totalCustomers: 0,
     totalOrders: 0,
   });
@@ -602,14 +578,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [selectedLocation?.pincode]);
   useEffect(() => writeStorage(STORAGE_KEYS.addresses, savedAddresses), [savedAddresses]);
   useEffect(() => writeStorage(STORAGE_KEYS.recentSearches, recentSearches), [recentSearches]);
-  useEffect(
-    () =>
-      writeStorage(
-        STORAGE_KEYS.orders,
-        orders.filter((o) => !SEED_ORDER_IDS.has(o.id))
-      ),
-    [orders]
-  );
+  useEffect(() => writeStorage(STORAGE_KEYS.orders, orders), [orders]);
   useEffect(() => writeStorage(STORAGE_KEYS.wishlist, wishlistIds), [wishlistIds]);
   useEffect(
     () => writeStorage(STORAGE_KEYS.notifyOutOfStock, notifyOutOfStockIds),
@@ -617,10 +586,13 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   );
   useEffect(() => writeStorage(STORAGE_KEYS.vegOnly, vegOnlyPreference), [vegOnlyPreference]);
   useEffect(() => writeStorage(STORAGE_KEYS.appearance, appearanceMode), [appearanceMode]);
-  useEffect(
-    () => writeStorage(STORAGE_KEYS.bookmarkedRecipes, bookmarkedRecipeIds),
-    [bookmarkedRecipeIds]
-  );
+  useEffect(() => {
+    try {
+      window.localStorage.removeItem('dhanlaxmi_kirana_recipes_v1');
+    } catch {
+      // Ignore storage access errors
+    }
+  }, []);
   useEffect(
     () => writeStorage(STORAGE_KEYS.deliveryDriverSession, storedDeliverySession),
     [storedDeliverySession]
@@ -649,7 +621,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
           setPaymentHealth({
             paymentMode: data.paymentMode,
             razorpayKeyId: data.razorpayKeyId || null,
-            storeUpiId: data.storeUpiId || SEED_STORE_SETTINGS.upiId,
+            storeUpiId: data.storeUpiId || DEFAULT_STORE_SETTINGS.upiId,
           });
         }
       })
@@ -721,16 +693,32 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         catalogVersion?: string;
       }>(res);
       if (!data) return;
-      if (data.categories?.length) setCategories(data.categories);
-      if (data.products?.length) {
-        setProducts(data.products.map(normalizeProductPricingAndStock));
+      if (Array.isArray(data.categories)) setCategories(data.categories);
+      if (Array.isArray(data.products)) {
+        const normalized = data.products.map(normalizeProductPricingAndStock);
+        setProducts(normalized);
+        if (typeof data.totalProducts === 'number' && normalized.length === data.totalProducts) {
+          const liveIds = new Set(normalized.map((p) => p.id));
+          setCart((prev) => {
+            const next = prev.filter((item) => liveIds.has(item.productId));
+            return next.length === prev.length ? prev : next;
+          });
+          setWishlistIds((prev) => {
+            const next = prev.filter((id) => liveIds.has(id));
+            return next.length === prev.length ? prev : next;
+          });
+          setNotifyOutOfStockIds((prev) => {
+            const next = prev.filter((id) => liveIds.has(id));
+            return next.length === prev.length ? prev : next;
+          });
+        }
       }
       if (typeof data.totalProducts === 'number') {
         const totalProd = data.totalProducts;
         setDbCounts((prev) => ({ ...prev, totalProducts: totalProd }));
       }
-      if (data.banners?.length) setBanners(data.banners);
-      if (data.coupons?.length) setCoupons(data.coupons);
+      if (Array.isArray(data.banners)) setBanners(data.banners);
+      if (Array.isArray(data.coupons)) setCoupons(data.coupons);
       if (Array.isArray(data.deliveryZones)) setDeliveryZones(data.deliveryZones);
       if (data.storeSettings?.storeName) setStoreSettings(data.storeSettings);
       if (data.restockDemandCounts) setRestockDemandCounts(data.restockDemandCounts);
@@ -891,9 +879,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             .then((data) => {
               if (!data?.orders) return;
               const mapped = data.orders.map(mapDriverViewToOrder);
-              setOrders((prev) =>
-                mergeOrderArrays(prev.filter((o) => !SEED_ORDER_IDS.has(o.id)), mapped)
-              );
+              setOrders((prev) => mergeOrderArrays(prev, mapped));
             })
         );
       } else if (isCustomerAuthed) {
@@ -902,9 +888,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
             .then((res) => tryReadOptionalJson<{ orders?: Order[] }>(res))
             .then((data) => {
               if (data?.orders) {
-                setOrders((prev) =>
-                  mergeOrderArrays(prev.filter((o) => !SEED_ORDER_IDS.has(o.id)), data.orders!)
-                );
+                setOrders((prev) => mergeOrderArrays(prev, data.orders!));
               }
             })
         );
@@ -943,9 +927,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
               if (Array.isArray(p.wishlistIds)) setWishlistIds(p.wishlistIds);
               if (typeof p.vegOnlyPreference === 'boolean') {
                 setVegOnlyPreferenceState(p.vegOnlyPreference);
-              }
-              if (Array.isArray(p.bookmarkedRecipeIds)) {
-                setBookmarkedRecipeIds(p.bookmarkedRecipeIds);
               }
               if (Array.isArray(p.notifyOutOfStockIds)) {
                 setNotifyOutOfStockIds(p.notifyOutOfStockIds);
@@ -1016,10 +997,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   }, [authReady, user, isVerifiedOwner]);
 
   const hasPendingOrdersToWatch = useMemo(
-    () =>
-      orders.some(
-        (o) => !SEED_ORDER_IDS.has(o.id) && !['Delivered', 'Cancelled'].includes(o.status)
-      ),
+    () => orders.some((o) => !['Delivered', 'Cancelled'].includes(o.status)),
     [orders]
   );
 
@@ -1221,7 +1199,7 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const signOutUser = useCallback(async () => {
     setAuthError(null);
     await signOut(auth);
-    setOrders((prev) => prev.filter((o) => !SEED_ORDER_IDS.has(o.id)));
+    setOrders([]);
     setPayments([]);
     setRefunds([]);
     setCustomers([]);
@@ -1496,58 +1474,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const setAppearanceMode = useCallback((mode: 'light' | 'dark') => {
     setAppearanceModeState(mode);
   }, []);
-
-  const toggleBookmarkRecipe = useCallback(
-    (recipeId: string) => {
-      setBookmarkedRecipeIds((prev) => {
-        const exists = prev.includes(recipeId);
-        const next = exists ? prev.filter((id) => id !== recipeId) : [recipeId, ...prev];
-        showToast(exists ? 'Removed recipe bookmark' : 'Recipe saved to your kitchen diary');
-        syncUserPreferencesToCloud({ bookmarkedRecipeIds: next });
-        return next;
-      });
-    },
-    [showToast, syncUserPreferencesToCloud]
-  );
-
-  const addRecipeToCart = useCallback(
-    (recipeId: string) => {
-      const recipe = SEED_RECIPES.find((r) => r.id === recipeId);
-      if (!recipe) return;
-      if (vegOnlyPreference && recipe.dietaryType === 'non_veg') {
-        showToast('Disable Pure Veg Mode in Content Preferences to add non-veg recipes.');
-        return;
-      }
-      let added = 0;
-      const skipped: string[] = [];
-      for (const pid of recipe.productIds) {
-        const prod = products.find((p) => p.id === pid);
-        const firstVariant = prod ? getProductVariant(prod) : null;
-        if (
-          prod &&
-          firstVariant &&
-          prod.active &&
-          !prod.archived &&
-          Math.min(prod.stockQty, firstVariant.stockQty) > 0
-        ) {
-          addToCart(prod.id, firstVariant.id, 1);
-          added++;
-        } else if (prod) {
-          skipped.push(prod.name);
-        }
-      }
-      if (added > 0 && skipped.length > 0) {
-        showToast(
-          `Added ${added} ingredient${added > 1 ? 's' : ''} for ${recipe.title}. Unavailable: ${skipped.slice(0, 2).join(', ')}`
-        );
-      } else if (added > 0) {
-        showToast(`Added all ${added} ingredients for ${recipe.title}`);
-      } else {
-        showToast('Recipe ingredients are currently out of stock.');
-      }
-    },
-    [products, vegOnlyPreference, addToCart, showToast]
-  );
 
   const deliverySignInWithPin = useCallback(
     async (
@@ -3108,7 +3034,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     fetchAdminMovementsPage,
     fetchAdminOverviewMetrics,
     uploadMediaImage,
-    recipes: SEED_RECIPES,
     cart,
     cartCouponCode,
     selectedPincode,
@@ -3120,7 +3045,6 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     notifyOutOfStockIds,
     vegOnlyPreference,
     appearanceMode,
-    bookmarkedRecipeIds,
     totalLifetimeSavings,
     deliveryDriverSession,
     cartSummary,
@@ -3134,12 +3058,10 @@ export const StoreProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     removeFromCart,
     clearCart,
     reorderFromOrder,
-    addRecipeToCart,
     toggleWishlist,
     toggleNotifyOutOfStock,
     setVegOnlyPreference,
     setAppearanceMode,
-    toggleBookmarkRecipe,
     deliverySignInWithPin,
     deliverySignInWithGoogle,
     deliverySignOut,

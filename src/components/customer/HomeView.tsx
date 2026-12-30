@@ -1,16 +1,15 @@
 import React, { useMemo, useState } from 'react';
 import {
   ArrowRight,
-  Bookmark,
   ChefHat,
   ChevronLeft,
   ChevronRight,
   Clock,
   Flame,
   Leaf,
-  Plus,
   ShieldCheck,
   Sparkles,
+  Store,
   Tag,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
@@ -51,12 +50,8 @@ export const HomeView: React.FC<HomeViewProps> = ({
     categories,
     products,
     coupons,
-    recipes,
     storeSettings,
     vegOnlyPreference,
-    bookmarkedRecipeIds,
-    toggleBookmarkRecipe,
-    addRecipeToCart,
     setCartCouponCode,
     showToast,
   } = useStore();
@@ -88,18 +83,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
           (!vegOnlyPreference || p.dietaryType !== 'non_veg')
       ),
     [products, vegOnlyPreference]
-  );
-
-  const visibleRecipes = useMemo(
-    () =>
-      recipes.filter(
-        (r) =>
-          !vegOnlyPreference ||
-          r.productIds.every(
-            (pid) => products.find((p) => p.id === pid)?.dietaryType !== 'non_veg'
-          )
-      ),
-    [recipes, products, vegOnlyPreference]
   );
 
   const storyFilteredProducts = useMemo(() => {
@@ -186,13 +169,6 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
     return { popularProducts: pop, kolhapurPicks: kol, dealProducts: deals };
   }, [storyFilteredProducts, visibleProducts, storyTab]);
-
-  const computeRecipeTotal = (productIds: string[]) =>
-    productIds.reduce((sum, pid) => {
-      const prod = products.find((p) => p.id === pid);
-      if (!prod) return sum;
-      return sum + (prod.variants?.[0]?.sellingPrice ?? prod.sellingPrice);
-    }, 0);
 
   const groupedCategories = useMemo(() => {
     const groups = new Map<string, Category[]>();
@@ -466,55 +442,75 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </section>
 
       {/* Primary 3-Column Mobile Product Shelf (Changes with Story Tab) */}
-      <section aria-labelledby="heading-popular-shelf" className="space-y-2.5">
-        <div className="flex items-baseline justify-between">
-          <h2 id="heading-popular-shelf" className="text-base sm:text-lg font-extrabold text-neutral-950">
-            {storyTab === 'all'
-              ? 'Popular in Kolhapur'
-              : `${STORY_TABS.find((s) => s.id === storyTab)?.label || 'Curated'} Picks`}
-          </h2>
-          <span className="text-[11px] font-semibold text-neutral-500">
-            Same-day (3h+ prior) · Schedule 7 days
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
-          {popularProducts.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              onInspect={onInspectProduct}
-              etaMins={etaMins}
-            />
-          ))}
-        </div>
-
-        {/* Blinkit "See all products >" Strip Button with Mini Thumbnails */}
-        <button
-          type="button"
-          onClick={() => onSelectCategory(storyTab === 'deals' ? 'deals' : 'all')}
-          className="w-full rounded-xl bg-white border border-[#EAECEF] py-2.5 px-4 flex items-center justify-center gap-2.5 text-xs font-extrabold text-[#0C831F] hover:bg-[#F0F9F1] transition-colors cursor-pointer"
+      {visibleProducts.length === 0 ? (
+        <section
+          aria-labelledby="heading-empty-store"
+          className="blinkit-surface rounded-2xl p-6 sm:p-8 text-center space-y-2.5"
         >
-          <span className="flex items-center -space-x-1.5">
-            {popularProducts.slice(0, 3).map((p) => (
-              <span
-                key={p.id}
-                className="w-5 h-5 rounded-full border border-white bg-[#F4F6FB] overflow-hidden"
-              >
-                <ProductVisual
-                  src={p.imageUrl}
-                  alt=""
-                  categoryId={p.categoryId}
-                  compact
-                  className="w-full h-full"
-                />
-              </span>
+          <div className="w-12 h-12 mx-auto rounded-2xl bg-[#F0F9F1] text-[#0C831F] flex items-center justify-center">
+            <Store className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <h2 id="heading-empty-store" className="text-base sm:text-lg font-extrabold text-neutral-950">
+            Fresh stock coming soon
+          </h2>
+          <p className="text-xs sm:text-sm text-neutral-500 max-w-md mx-auto">
+            {storeSettings.storeName} is stocking real products right now. Browse our aisles below or check back shortly!
+          </p>
+          <p className="text-[11px] font-semibold text-neutral-600">
+            Open {storeSettings.openTime} – {storeSettings.closeTime} · {storeSettings.phone}
+          </p>
+        </section>
+      ) : popularProducts.length > 0 ? (
+        <section aria-labelledby="heading-popular-shelf" className="space-y-2.5">
+          <div className="flex items-baseline justify-between">
+            <h2 id="heading-popular-shelf" className="text-base sm:text-lg font-extrabold text-neutral-950">
+              {storyTab === 'all'
+                ? 'Popular in Kolhapur'
+                : `${STORY_TABS.find((s) => s.id === storyTab)?.label || 'Curated'} Picks`}
+            </h2>
+            <span className="text-[11px] font-semibold text-neutral-500">
+              Same-day (3h+ prior) · Schedule 7 days
+            </span>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+            {popularProducts.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                onInspect={onInspectProduct}
+                etaMins={etaMins}
+              />
             ))}
-          </span>
-          <span>See all products</span>
-          <ChevronRight className="w-3.5 h-3.5" />
-        </button>
-      </section>
+          </div>
+
+          {/* Blinkit "See all products >" Strip Button with Mini Thumbnails */}
+          <button
+            type="button"
+            onClick={() => onSelectCategory(storyTab === 'deals' ? 'deals' : 'all')}
+            className="w-full rounded-xl bg-white border border-[#EAECEF] py-2.5 px-4 flex items-center justify-center gap-2.5 text-xs font-extrabold text-[#0C831F] hover:bg-[#F0F9F1] transition-colors cursor-pointer"
+          >
+            <span className="flex items-center -space-x-1.5">
+              {popularProducts.slice(0, 3).map((p) => (
+                <span
+                  key={p.id}
+                  className="w-5 h-5 rounded-full border border-white bg-[#F4F6FB] overflow-hidden"
+                >
+                  <ProductVisual
+                    src={p.imageUrl}
+                    alt=""
+                    categoryId={p.categoryId}
+                    compact
+                    className="w-full h-full"
+                  />
+                </span>
+              ))}
+            </span>
+            <span>See all products</span>
+            <ChevronRight className="w-3.5 h-3.5" />
+          </button>
+        </section>
+      ) : null}
 
       {/* Blinkit Screen 6: Grouped 4-Column Category Directory */}
       <section aria-label="Shop by Category Groups" className="space-y-5">
@@ -575,97 +571,32 @@ export const HomeView: React.FC<HomeViewProps> = ({
       </section>
 
       {/* Kolhapur Pantry & Specials 3-Col Shelf */}
-      <section aria-labelledby="heading-kolhapur-specials" className="space-y-2.5">
-        <div className="flex items-baseline justify-between">
-          <h2 id="heading-kolhapur-specials" className="text-base sm:text-lg font-extrabold text-neutral-950">
-            Kolhapur Kitchen Favorites
-          </h2>
-          <button
-            type="button"
-            onClick={() => onSelectCategory('cat-spices')}
-            className="text-xs font-extrabold text-[#0C831F] hover:underline cursor-pointer"
-          >
-            Explore
-          </button>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
-          {kolhapurPicks.map((product) => (
-            <ProductCard
-              key={product.id}
-              product={product}
-              onInspect={onInspectProduct}
-              etaMins={etaMins}
-            />
-          ))}
-        </div>
-      </section>
-
-      {/* Blinkit Screen 7: Shoppable Cooking Ideas (Meals -> Full Cart!) */}
-      <section aria-labelledby="heading-cooking-ideas" className="space-y-2.5">
-        <div className="flex items-baseline justify-between">
-          <div>
-            <h2 id="heading-cooking-ideas" className="text-base sm:text-lg font-extrabold text-neutral-950">
-              Cooking ideas for Kolhapur homes
+      {kolhapurPicks.length > 0 && (
+        <section aria-labelledby="heading-kolhapur-specials" className="space-y-2.5">
+          <div className="flex items-baseline justify-between">
+            <h2 id="heading-kolhapur-specials" className="text-base sm:text-lg font-extrabold text-neutral-950">
+              Kolhapur Kitchen Favorites
             </h2>
-            <p className="text-[11px] text-neutral-500">
-              Tap once to add all ingredients straight to your basket
-            </p>
+            <button
+              type="button"
+              onClick={() => onSelectCategory('cat-spices')}
+              className="text-xs font-extrabold text-[#0C831F] hover:underline cursor-pointer"
+            >
+              Explore
+            </button>
           </div>
-        </div>
-
-        <div className="blinkit-carousel-track gap-3 pb-1">
-          {visibleRecipes.map((recipe) => {
-            const bookmarked = bookmarkedRecipeIds.includes(recipe.id);
-            return (
-              <article
-                key={recipe.id}
-                className="blinkit-surface rounded-2xl w-[178px] sm:w-[210px] shrink-0 overflow-hidden flex flex-col"
-              >
-                <div className="relative aspect-[4/3] bg-[#F4F6FB]">
-                  <img
-                    src={recipe.imageUrl}
-                    alt={recipe.title}
-                    loading="lazy"
-                    className="w-full h-full object-cover"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => toggleBookmarkRecipe(recipe.id)}
-                    aria-label={bookmarked ? `Remove ${recipe.title} bookmark` : `Bookmark ${recipe.title}`}
-                    aria-pressed={bookmarked}
-                    className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center shadow-sm cursor-pointer ${
-                      bookmarked ? 'bg-[#0C831F] text-white' : 'bg-white/95 text-neutral-700'
-                    }`}
-                  >
-                    <Bookmark className="w-3.5 h-3.5" fill={bookmarked ? 'currentColor' : 'none'} />
-                  </button>
-                  <span className="absolute bottom-2 left-2 rounded-md bg-white/95 px-2 py-0.5 text-[10px] font-extrabold text-neutral-900 shadow-2xs">
-                    {recipe.prepMins} mins
-                  </span>
-                </div>
-                <div className="p-2.5 flex flex-col flex-1">
-                  <span className="inline-block w-fit rounded bg-[#FEF7E0] px-1.5 py-0.5 text-[9.5px] font-bold text-[#785200]">
-                    {recipe.cuisine}
-                  </span>
-                  <h3 className="mt-1 text-xs font-extrabold text-neutral-950 leading-snug line-clamp-2">
-                    {recipe.title}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() => addRecipeToCart(recipe.id)}
-                    className="mt-auto pt-2 w-full cursor-pointer"
-                  >
-                    <span className="blinkit-add-btn w-full min-h-[36px] rounded-lg px-2 text-[11px] font-extrabold inline-flex items-center justify-center gap-1 tabular-nums">
-                      <Plus className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                      Add {recipe.productIds.length} items · {formatINR(computeRecipeTotal(recipe.productIds))}
-                    </span>
-                  </button>
-                </div>
-              </article>
-            );
-          })}
-        </div>
-      </section>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+            {kolhapurPicks.map((product) => (
+              <ProductCard
+                key={product.id}
+                product={product}
+                onInspect={onInspectProduct}
+                etaMins={etaMins}
+              />
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Value Savings & Special Deals */}
       {dealProducts.length > 0 && (

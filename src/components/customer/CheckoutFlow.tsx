@@ -318,7 +318,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     upiUri: string;
     upiAppUris?: Record<UpiAppId, string>;
     isDemoMode: boolean;
-    demoSettlementToken?: { paymentId: string; signature: string };
   } | null>(null);
 
   const [upiRedirectState, setUpiRedirectState] = useState<{
@@ -792,8 +791,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     if (
       !forceFresh &&
       paymentIntent &&
-      Math.abs(paymentIntent.amountInr - payableTotal) <= 0.05 &&
-      (!paymentIntent.isDemoMode || Boolean(paymentIntent.demoSettlementToken?.signature))
+      Math.abs(paymentIntent.amountInr - payableTotal) <= 0.05
     ) {
       return paymentIntent;
     }
@@ -833,7 +831,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
         upiUri: string;
         upiAppUris?: Record<UpiAppId, string>;
         isDemoMode?: boolean;
-        demoSettlementToken?: { paymentId: string; signature: string };
       }>(payRes, 'Unable to create payment order on server.');
       if (!payRes.ok) {
         throw new Error(intentJson.error || 'Unable to create payment order on server.');
@@ -844,13 +841,9 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       };
     };
 
-    let intentData = await requestIntent(
+    const intentData = await requestIntent(
       forceFresh ? `${idempotencyKey}-f${Date.now().toString(36)}` : `${idempotencyKey}-${method}`
     );
-    // Recover seamlessly if an older running server deduplicated without returning a demoSettlementToken
-    if (intentData.isDemoMode && !intentData.demoSettlementToken?.signature) {
-      intentData = await requestIntent(`${idempotencyKey}-r${Date.now().toString(36)}`);
-    }
 
     const next = {
       gatewayOrderId: intentData.gatewayOrderId,
@@ -859,7 +852,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
       upiUri: intentData.upiUri,
       upiAppUris: intentData.upiAppUris as Record<UpiAppId, string> | undefined,
       isDemoMode: Boolean(intentData.isDemoMode),
-      demoSettlementToken: intentData.demoSettlementToken,
     };
     setPaymentIntent(next);
     return next;
@@ -1179,7 +1171,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
 
       setPaymentError(
         targetMethod === 'UPI_QR'
-          ? 'Please enter the 12-digit UPI UTR / Reference No. from your payment app receipt above to confirm QR payment (or use Demo Simulation when testing).'
+          ? 'Please enter the 12-digit UPI UTR / Reference No. from your payment app receipt above to confirm QR payment.'
           : `Please enter the 12-digit UPI UTR / Reference No. from ${upiRedirectState?.appName || 'your UPI app'} above so our store can verify and confirm your order.`
       );
     } finally {
@@ -1221,7 +1213,7 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
     }
   };
 
-  const handleConfirmOrder = async (simulateFailure = false, forcedMethod?: PaymentMethod) => {
+  const handleConfirmOrder = async (_simulateFailure = false, forcedMethod?: PaymentMethod) => {
     const activeMethod = forcedMethod || paymentMethod;
     if (forcedMethod) {
       setPaymentMethod(forcedMethod);
@@ -1241,51 +1233,15 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
         return;
       }
 
-      const postVerify = async (targetIntent: NonNullable<typeof paymentIntent>) =>
-        fetch('/api/payments/verify', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: createTimeoutSignal(8000),
-          body: JSON.stringify({
-            gatewayOrderId: targetIntent.gatewayOrderId,
-            paymentId: targetIntent.demoSettlementToken?.paymentId || `pay_${Date.now()}`,
-            signature: targetIntent.demoSettlementToken?.signature || '',
-            simulateFailure,
-          }),
-        });
-
-      let intent = await ensurePaymentIntent(activeMethod === 'UPI_QR' ? 'UPI_QR' : 'UPI');
-      let verifyRes = await postVerify(intent);
-
-      // If cached intent expired (e.g. server restarted) or had no demo token, refresh intent cleanly once
-      if (!simulateFailure && (verifyRes.status === 404 || verifyRes.status === 400) && (paymentHealth.paymentMode === 'isolated_demo' || intent.isDemoMode)) {
-        intent = await ensurePaymentIntent(activeMethod === 'UPI_QR' ? 'UPI_QR' : 'UPI', true);
-        verifyRes = await postVerify(intent);
-      }
-
-      const verifyData = await parseApiJsonResponse<{
-        verified?: boolean;
-        transactionRef?: string;
-        isDemoMode?: boolean;
-      }>(verifyRes, 'Unable to verify payment on server.');
-      if (!verifyRes.ok || !verifyData.verified) {
-        setPaymentError(verifyData.error || 'Payment verification did not succeed. Please retry safely.');
-        return;
-      }
-
-      await finalizePaidOrder({
-        method: activeMethod,
-        paymentStatus: 'paid',
-        transactionRef: verifyData.transactionRef,
-        gatewayOrderId: intent.gatewayOrderId,
-        isDemoPayment: Boolean(verifyData.isDemoMode),
-      });
+      setPaymentError(
+        'Please complete your UPI payment in your UPI app and enter the 12-digit UTR / Reference number to place your order.'
+      );
     } catch (err) {
       if (isAbortOrTimeoutError(err)) {
         setPaymentError(
           activeMethod === 'COD'
             ? 'Server took too long to respond while placing your Cash on Delivery order. Please tap Retry Payment.'
-            : 'Network took too long to respond. Please tap Payment Done, Complete Order again.'
+            : 'Network took too long to respond. Please retry.'
         );
       } else {
         setPaymentError(err instanceof Error ? err.message : 'Unable to complete payment.');
@@ -2326,32 +2282,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                       </button>
                     </div>
                   </form>
-
-                  {paymentHealth.paymentMode === 'isolated_demo' && (
-                    <div className="pt-2 border-t border-[#EAECEF] flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] font-semibold text-neutral-500">
-                        Demo Sandbox Mode (Testing Only):
-                      </span>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          disabled={processingPayment}
-                          onClick={() => void handleConfirmOrder(false, 'UPI')}
-                          className="rounded-lg bg-[#0C831F] px-3 py-1.5 text-[11px] font-extrabold text-white cursor-pointer"
-                        >
-                          Simulate Demo Payment
-                        </button>
-                        <button
-                          type="button"
-                          disabled={processingPayment}
-                          onClick={() => void handleConfirmOrder(true, 'UPI')}
-                          className="rounded-lg border border-[#EAECEF] bg-white px-2.5 py-1.5 text-[11px] font-bold text-neutral-600 cursor-pointer"
-                        >
-                          Test Failure
-                        </button>
-                      </div>
-                    </div>
-                  )}
                 </div>
               )}
             </section>
@@ -2503,17 +2433,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                           ? 'Submitting UTR...'
                           : `Submit UTR & Complete QR Order · ${formatINR(payableTotal)}`}
                       </button>
-
-                      {paymentHealth.paymentMode === 'isolated_demo' && (
-                        <button
-                          type="button"
-                          disabled={processingPayment}
-                          onClick={() => void handleConfirmOrder(false, 'UPI_QR')}
-                          className="w-full rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] py-2 text-[11px] font-bold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
-                        >
-                          Simulate Demo QR Payment (Testing Only)
-                        </button>
-                      )}
                     </div>
                   </div>
                 </div>
@@ -3114,17 +3033,6 @@ export const CheckoutFlow: React.FC<CheckoutFlowProps> = ({
                 </>
               )}
             </button>
-
-            {paymentHealth.paymentMode === 'isolated_demo' && (
-              <button
-                type="button"
-                disabled={processingPayment}
-                onClick={() => void handleConfirmOrder(false, 'UPI')}
-                className="w-full rounded-xl border border-[#DCE1EA] bg-[#F8FAFC] py-2 text-xs font-bold text-neutral-700 hover:bg-neutral-100 cursor-pointer"
-              >
-                Simulate Demo Payment (Testing Only)
-              </button>
-            )}
           </div>
         )}
       </dialog>

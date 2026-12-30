@@ -13,13 +13,12 @@ import {
   sha256HexFallback,
   verifyDriverPinCredentials,
 } from './deliveryAuth';
-import { SEED_ORDERS, SEED_STAFF } from '../data/seedCatalog';
+import { TEST_ORDERS, TEST_STAFF } from '../test/fixtures';
 import type { Order, StaffMember } from '../types/commerce';
 
 test('hashDriverPin and verifyDriverPinCredentials verify active delivery drivers securely', async () => {
-  // Client seed staff intentionally strips driver pinHash values; attach hashed PINs like the server does
   const staffWithHashes: StaffMember[] = await Promise.all(
-    SEED_STAFF.map(async (s) => {
+    TEST_STAFF.map(async (s) => {
       if (s.id === 'staff-drv-1') return { ...s, pinHash: await hashDriverPin('9822011223', '1234') };
       if (s.id === 'staff-drv-2') {
         const legacyHash = sha256HexFallback(new TextEncoder().encode('dhanlaxmi-driver-v1:9823044556:5678'));
@@ -35,15 +34,11 @@ test('hashDriverPin and verifyDriverPinCredentials verify active delivery driver
   const drv1HashSecond = await hashDriverPin('9822011223', '1234');
   assert.notEqual(drv1Hash, drv1HashSecond);
 
-  // Confirm client SEED_STAFF never bundles raw driver pinHash values
-  assert.equal(SEED_STAFF.find((s) => s.id === 'staff-drv-1')?.pinHash, undefined);
-  assert.equal(SEED_STAFF.find((s) => s.id === 'staff-drv-2')?.pinHash, undefined);
-
   const okRes = await verifyDriverPinCredentials(staffWithHashes, '9822011223', '1234');
   assert.equal(okRes.ok, true);
   if (okRes.ok) {
     assert.equal(okRes.driver.id, 'staff-drv-1');
-    assert.equal(okRes.driver.name, 'Kiran Patil');
+    assert.equal(okRes.driver.name, 'Test Driver One');
   }
 
   // Supports +91 prefix normalization and legacy SHA-256 verification fallback
@@ -57,7 +52,7 @@ test('hashDriverPin and verifyDriverPinCredentials verify active delivery driver
   // Rejects non-driver staff roles even if they somehow had a pinHash
   const fakeAdminStaff: StaffMember[] = [
     {
-      ...SEED_STAFF[0],
+      ...TEST_STAFF[0],
       phone: '9999988888',
       pinHash: await hashDriverPin('9999988888', '1111'),
     },
@@ -78,51 +73,49 @@ test('hashDriverPin and verifyDriverPinCredentials verify active delivery driver
 
 test('getDriverVisibleOrders strictly isolates orders by assignment and pickup readiness', () => {
   const readyUnassigned: Order = {
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     id: 'ord-ready-1',
-    orderNumber: 'DK-2001',
+    orderNumber: 'TST-2001',
     status: 'Ready for Delivery',
     assignedDriverId: undefined,
     assignedDriverName: undefined,
   };
   const assignedToOther: Order = {
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     id: 'ord-other-drv',
-    orderNumber: 'DK-2002',
+    orderNumber: 'TST-2002',
     status: 'Out for Delivery',
     assignedDriverId: 'staff-drv-2',
-    assignedDriverName: 'Sanket Jadhav',
+    assignedDriverName: 'Test Driver Two',
   };
   const cancelledOrder: Order = {
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     id: 'ord-cancelled-drv',
-    orderNumber: 'DK-2003',
+    orderNumber: 'TST-2003',
     status: 'Cancelled',
     assignedDriverId: 'staff-drv-1',
   };
 
-  const ordersPool = [...SEED_ORDERS, readyUnassigned, assignedToOther, cancelledOrder];
-  const visibleToKiran = getDriverVisibleOrders(ordersPool, 'staff-drv-1');
-  const ids = visibleToKiran.map((o) => o.id);
+  const ordersPool = [...TEST_ORDERS, readyUnassigned, assignedToOther, cancelledOrder];
+  const visibleToDriver = getDriverVisibleOrders(ordersPool, 'staff-drv-1');
+  const ids = visibleToDriver.map((o) => o.id);
 
-  // Sees own Out for Delivery (ord-dk-1042), own Delivered (ord-dk-1040), and unassigned Ready for Delivery
-  assert.ok(ids.includes('ord-dk-1042'));
-  assert.ok(ids.includes('ord-dk-1040'));
+  assert.ok(ids.includes('ord-test-1042'));
+  assert.ok(ids.includes('ord-test-1040'));
   assert.ok(ids.includes('ord-ready-1'));
 
-  // Never sees Order Placed (ord-dk-1041), Cancelled, or Sanket's assigned order
-  assert.equal(ids.includes('ord-dk-1041'), false);
+  assert.equal(ids.includes('ord-test-1041'), false);
   assert.equal(ids.includes('ord-other-drv'), false);
   assert.equal(ids.includes('ord-cancelled-drv'), false);
 });
 
 test('projectOrderForDriver omits internal store accounting fields, copies deliverySlot, and flags COD due accurately', () => {
   const codOrder: Order = {
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     status: 'Out for Delivery',
     deliverySlot: 'Tomorrow, 9 AM - 12 PM',
     assignedDriverId: 'staff-drv-1',
-    assignedDriverName: 'Kiran Patil',
+    assignedDriverName: 'Test Driver One',
   };
   const codView = projectOrderForDriver(codOrder);
   assert.equal(codView.isCodCollectionDue, true);
@@ -133,7 +126,7 @@ test('projectOrderForDriver omits internal store accounting fields, copies deliv
   assert.equal('discountTotal' in codView, false);
   assert.equal('taxTotal' in codView, false);
 
-  const prepaidOrder = SEED_ORDERS[0]; // UPI paid
+  const prepaidOrder = TEST_ORDERS[0];
   const prepaidView = projectOrderForDriver(prepaidOrder);
   assert.equal(prepaidView.isCodCollectionDue, false);
   assert.equal(prepaidView.amountToCollect, 0);
@@ -141,7 +134,7 @@ test('projectOrderForDriver omits internal store accounting fields, copies deliv
 
 test('driver status transitions enforce claim, dispatch, and COD collection checks', () => {
   const readyOrder: Order = {
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     status: 'Ready for Delivery',
     assignedDriverId: undefined,
   };
@@ -149,7 +142,7 @@ test('driver status transitions enforce claim, dispatch, and COD collection chec
   assert.equal(canDriverStartDelivery(readyOrder, 'staff-drv-1'), false);
 
   const outCodOrder: Order = {
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     status: 'Out for Delivery',
     assignedDriverId: 'staff-drv-1',
   };
@@ -165,7 +158,7 @@ test('computeDriverShiftSummary separates today IST Cash vs UPI QR COD collectio
   const nowIso = new Date().toISOString();
   const yesterdayIso = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString();
   const cashDelivered = projectOrderForDriver({
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     id: 'ord-cash-done',
     status: 'Delivered',
     paymentMethod: 'COD',
@@ -177,7 +170,7 @@ test('computeDriverShiftSummary separates today IST Cash vs UPI QR COD collectio
     updatedAt: nowIso,
   });
   const qrDelivered = projectOrderForDriver({
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     id: 'ord-qr-done',
     status: 'Delivered',
     paymentMethod: 'COD',
@@ -189,7 +182,7 @@ test('computeDriverShiftSummary separates today IST Cash vs UPI QR COD collectio
     updatedAt: nowIso,
   });
   const oldDelivered = projectOrderForDriver({
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     id: 'ord-old-done',
     status: 'Delivered',
     paymentMethod: 'COD',
@@ -200,7 +193,7 @@ test('computeDriverShiftSummary separates today IST Cash vs UPI QR COD collectio
     collectedAt: yesterdayIso,
     updatedAt: yesterdayIso,
   });
-  const activeUpi = projectOrderForDriver(SEED_ORDERS[0]); // assigned to staff-drv-1, Out for Delivery
+  const activeUpi = projectOrderForDriver(TEST_ORDERS[0]);
 
   const summary = computeDriverShiftSummary(
     [cashDelivered, qrDelivered, oldDelivered, activeUpi],
@@ -220,7 +213,7 @@ test('sha256HexFallback produces deterministic legacy SHA-256 digest', () => {
 
 test('driver unclaim and failed-attempt checks guard order ownership cleanly', () => {
   const outOrder: Order = {
-    ...SEED_ORDERS[1],
+    ...TEST_ORDERS[1],
     status: 'Out for Delivery',
     assignedDriverId: 'staff-drv-1',
     failureReason: 'Gate locked',

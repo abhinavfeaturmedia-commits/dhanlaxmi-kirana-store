@@ -560,8 +560,7 @@ export function matchesProductSearch(
 }
 
 /**
- * Filter store orders down to those visible to the active customer session so
- * fresh guest visitors never see seeded Admin demo orders or other shoppers' history.
+ * Filter store orders down to those visible to the active customer session.
  */
 export function getCustomerVisibleOrders(
   orders: Order[],
@@ -581,80 +580,4 @@ export function getCustomerVisibleOrders(
     }
     return false;
   });
-}
-
-/**
- * Merge persisted or cloud categories with Kolhapur seed metadata so newly added
- * group labels, freshly generated category artwork, and missing aisles always appear.
- */
-export function mergeCategoriesWithSeed(
-  incomingCats: Category[],
-  seedCategories: Category[]
-): Category[] {
-  if (incomingCats.length === 0) return seedCategories;
-  const seedMap = new Map(seedCategories.map((c) => [c.id, c]));
-  const merged = incomingCats.map((cat) => {
-    const seed = seedMap.get(cat.id);
-    if (!seed) return cat;
-    return {
-      ...seed,
-      ...cat,
-      group: cat.group || seed.group,
-      imageUrl: cat.imageUrl || seed.imageUrl,
-    };
-  });
-  const presentIds = new Set(merged.map((c) => c.id));
-  return [...merged, ...seedCategories.filter((s) => !presentIds.has(s.id))].sort(
-    (a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0)
-  );
-}
-
-const LEGACY_SHARED_IMAGES = new Set([
-  '/src/assets/images/hero_fresh_produce_1796572212487.jpg',
-  '/src/assets/images/hero_staples_pantry_1796572213492.jpg',
-  '/src/assets/images/prod_fruits_veg_1796572215047.jpg',
-  '/src/assets/images/prod_snacks_beverages_1796572214947.jpg',
-]);
-
-/**
- * Merge persisted or cloud products with Kolhapur enrichment metadata (dietaryType,
- * searchAliases, attributeBadges, rating, and specific studio artwork) without
- * overriding Admin price, stock, or active/archived overrides.
- */
-export function mergeProductsWithSeed(
-  incomingProducts: Product[],
-  seedProducts: Product[]
-): Product[] {
-  if (incomingProducts.length === 0) return seedProducts;
-  const seedMap = new Map(seedProducts.map((p) => [p.id, p]));
-  const merged = incomingProducts.map((rawProd) => {
-    const brand =
-      rawProd.brand === 'Taaza Harvest' ? 'Dhanlaxmi Harvest' : rawProd.brand;
-    const seed = seedMap.get(rawProd.id);
-    if (!seed) return { ...rawProd, brand };
-    const shouldUpgradeImage =
-      !rawProd.imageUrl ||
-      (LEGACY_SHARED_IMAGES.has(rawProd.imageUrl) && seed.imageUrl !== rawProd.imageUrl);
-    return {
-      ...seed,
-      ...rawProd,
-      brand,
-      imageUrl: shouldUpgradeImage ? seed.imageUrl : rawProd.imageUrl,
-      dietaryType: rawProd.dietaryType ?? seed.dietaryType,
-      rating: rawProd.rating ?? seed.rating,
-      reviewCount: rawProd.reviewCount ?? seed.reviewCount,
-      attributeBadges:
-        rawProd.attributeBadges && rawProd.attributeBadges.length > 0
-          ? rawProd.attributeBadges
-          : seed.attributeBadges,
-      isLowestPrice30d: rawProd.isLowestPrice30d ?? seed.isLowestPrice30d,
-      searchAliases:
-        rawProd.searchAliases && rawProd.searchAliases.length > 0
-          ? rawProd.searchAliases
-          : seed.searchAliases,
-      subcategory: rawProd.subcategory || seed.subcategory,
-    };
-  });
-  const presentIds = new Set(merged.map((p) => p.id));
-  return [...merged, ...seedProducts.filter((s) => !presentIds.has(s.id))];
 }

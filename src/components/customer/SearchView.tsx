@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, Bookmark, ChevronRight, Mic, Plus, Search, Sparkles, X } from 'lucide-react';
+import { ArrowLeft, Bookmark, ChevronRight, Mic, Search, Sparkles, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { formatINR, matchesProductSearch } from '../../utils/pricing';
+import { matchesProductSearch } from '../../utils/pricing';
 import { ProductVisual } from '../ProductVisual';
 import { PaginationBar } from '../ui/PaginationBar';
 import { ProductCard } from './ProductCard';
@@ -38,18 +38,14 @@ export const SearchView: React.FC<SearchViewProps> = ({
   const {
     products,
     categories,
-    recipes,
     recentSearches,
     wishlistIds,
     vegOnlyPreference,
-    deliveryZones,
-    selectedPincode,
     storeSettings,
     syncVersions,
     fetchProductsPage,
     addRecentSearch,
     clearRecentSearches,
-    addRecipeToCart,
     showToast,
   } = useStore();
 
@@ -137,18 +133,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
     [products, vegOnlyPreference]
   );
 
-  const visibleRecipes = useMemo(
-    () =>
-      recipes.filter(
-        (r) =>
-          !vegOnlyPreference ||
-          r.productIds.every(
-            (pid) => products.find((p) => p.id === pid)?.dietaryType !== 'non_veg'
-          )
-      ),
-    [recipes, products, vegOnlyPreference]
-  );
-
   const localMatchingProducts = useMemo(() => {
     if (!normalized) return [];
     return activeProducts.filter((p) =>
@@ -202,13 +186,6 @@ export const SearchView: React.FC<SearchViewProps> = ({
       addRecentSearch(query.trim());
     }
   };
-
-  const computeRecipeTotal = (productIds: string[]) =>
-    productIds.reduce((sum, pid) => {
-      const prod = products.find((p) => p.id === pid);
-      if (!prod) return sum;
-      return sum + (prod.variants?.[0]?.sellingPrice ?? prod.sellingPrice);
-    }, 0);
 
   const handleVoiceInput = () => {
     const SpeechRec =
@@ -338,147 +315,120 @@ export const SearchView: React.FC<SearchViewProps> = ({
             </section>
           )}
 
-          {/* Trending in Kolhapur */}
-          <section className="space-y-2.5">
-            <div className="flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-[#0C831F]" />
-              <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
-                Trending in Kolhapur
-              </h2>
+          {/* Empty catalog state */}
+          {activeProducts.length === 0 ? (
+            <div className="blinkit-surface rounded-2xl p-6 text-center space-y-2">
+              <p className="text-sm font-extrabold text-neutral-950">No products added yet</p>
+              <p className="text-xs text-neutral-500">
+                Fresh items will appear here as soon as {storeSettings.storeName} adds inventory.
+              </p>
             </div>
-            <div className="blinkit-carousel-track gap-2.5 pb-1">
-              {trendingProducts.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() => onInspectProduct(p)}
-                  className="w-[94px] sm:w-[110px] shrink-0 flex flex-col items-center text-center group cursor-pointer"
-                >
-                  <div className="w-full aspect-square rounded-2xl bg-white border border-[#EAECEF] p-2 overflow-hidden group-hover:border-[#0C831F]/50">
-                    <ProductVisual
-                      src={p.imageUrl}
-                      alt={p.name}
-                      categoryId={p.categoryId}
-                      compact
-                      className="w-full h-full rounded-xl"
-                    />
+          ) : (
+            <>
+              {/* Trending in Kolhapur */}
+              {trendingProducts.length > 0 && (
+                <section className="space-y-2.5">
+                  <div className="flex items-center gap-1.5">
+                    <Sparkles className="w-4 h-4 text-[#0C831F]" />
+                    <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
+                      Trending in Kolhapur
+                    </h2>
                   </div>
-                  <span className="mt-1.5 text-[11px] font-bold text-neutral-800 leading-tight line-clamp-2 group-hover:text-[#0C831F]">
-                    {p.name}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-
-          {/* Your Wishlist Shelf inside Search */}
-          {wishlistPreview.length > 0 && (
-            <section className="space-y-2.5">
-              <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
-                Your wishlist
-              </h2>
-              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
-                {wishlistPreview.map((product) => (
-                  <ProductCard
-                    key={product.id}
-                    product={product}
-                    onInspect={onInspectProduct}
-                    etaMins={etaMins}
-                  />
-                ))}
-              </div>
-              {onOpenWishlist && (
-                <button
-                  type="button"
-                  onClick={onOpenWishlist}
-                  className="w-full rounded-xl bg-white border border-[#EAECEF] py-2.5 px-4 flex items-center justify-center gap-2 text-xs font-extrabold text-[#0C831F] hover:bg-[#F0F9F1] cursor-pointer"
-                >
-                  <Bookmark className="w-3.5 h-3.5" />
-                  <span>See your wishlist</span>
-                  <ChevronRight className="w-3.5 h-3.5" />
-                </button>
+                  <div className="blinkit-carousel-track gap-2.5 pb-1">
+                    {trendingProducts.map((p) => (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => onInspectProduct(p)}
+                        className="w-[94px] sm:w-[110px] shrink-0 flex flex-col items-center text-center group cursor-pointer"
+                      >
+                        <div className="w-full aspect-square rounded-2xl bg-white border border-[#EAECEF] p-2 overflow-hidden group-hover:border-[#0C831F]/50">
+                          <ProductVisual
+                            src={p.imageUrl}
+                            alt={p.name}
+                            categoryId={p.categoryId}
+                            compact
+                            className="w-full h-full rounded-xl"
+                          />
+                        </div>
+                        <span className="mt-1.5 text-[11px] font-bold text-neutral-800 leading-tight line-clamp-2 group-hover:text-[#0C831F]">
+                          {p.name}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </section>
               )}
-            </section>
-          )}
 
-          {/* Quick Shelf 1: Dairy & Morning */}
-          <section className="space-y-2.5">
-            <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
-              Dairy &amp; Morning Breads
-            </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
-              {quickShelfDairy.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  onInspect={onInspectProduct}
-                  etaMins={etaMins}
-                />
-              ))}
-            </div>
-          </section>
-
-          {/* Quick Shelf 2: Snacks & Drinks */}
-          <section className="space-y-2.5">
-            <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
-              Chips, Chai &amp; Crisps
-            </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
-              {quickShelfSnacks.map((product) => (
-                <ProductCard
-                  key={product.id}
-                  product={product}
-                  onInspect={onInspectProduct}
-                  etaMins={etaMins}
-                />
-              ))}
-            </div>
-          </section>
-
-          {/* Cooking Ideas inside Search */}
-          <section className="space-y-2.5">
-            <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
-              Cooking ideas
-            </h2>
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
-              {visibleRecipes.slice(0, 6).map((recipe) => (
-                <article
-                  key={recipe.id}
-                  className="blinkit-surface rounded-2xl overflow-hidden flex flex-col"
-                >
-                  <div className="aspect-[4/3] relative bg-[#F4F6FB]">
-                    <img
-                      src={recipe.imageUrl}
-                      alt={recipe.title}
-                      loading="lazy"
-                      className="w-full h-full object-cover"
-                    />
-                    <span className="absolute bottom-1.5 left-1.5 rounded bg-white/95 px-1.5 py-0.5 text-[10px] font-extrabold text-neutral-900">
-                      {recipe.prepMins} mins
-                    </span>
+              {/* Your Wishlist Shelf inside Search */}
+              {wishlistPreview.length > 0 && (
+                <section className="space-y-2.5">
+                  <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
+                    Your wishlist
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+                    {wishlistPreview.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        onInspect={onInspectProduct}
+                        etaMins={etaMins}
+                      />
+                    ))}
                   </div>
-                  <div className="p-2.5 flex flex-col flex-1">
-                    <span className="inline-block w-fit rounded bg-[#FEF7E0] px-1.5 py-0.5 text-[9.5px] font-bold text-[#785200]">
-                      {recipe.tag}
-                    </span>
-                    <h3 className="mt-1 text-xs font-extrabold text-neutral-900 leading-tight line-clamp-2">
-                      {recipe.title}
-                    </h3>
+                  {onOpenWishlist && (
                     <button
                       type="button"
-                      onClick={() => addRecipeToCart(recipe.id)}
-                      className="mt-auto pt-2 w-full cursor-pointer"
+                      onClick={onOpenWishlist}
+                      className="w-full rounded-xl bg-white border border-[#EAECEF] py-2.5 px-4 flex items-center justify-center gap-2 text-xs font-extrabold text-[#0C831F] hover:bg-[#F0F9F1] cursor-pointer"
                     >
-                      <span className="blinkit-add-btn w-full min-h-[34px] px-2 rounded-lg text-[10.5px] font-extrabold inline-flex items-center justify-center gap-1 tabular-nums">
-                        <Plus className="w-3 h-3 shrink-0" aria-hidden="true" />
-                        Add {recipe.productIds.length} · {formatINR(computeRecipeTotal(recipe.productIds))}
-                      </span>
+                      <Bookmark className="w-3.5 h-3.5" />
+                      <span>See your wishlist</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
+                  )}
+                </section>
+              )}
+
+              {/* Quick Shelf 1: Dairy & Morning */}
+              {quickShelfDairy.length > 0 && (
+                <section className="space-y-2.5">
+                  <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
+                    Dairy &amp; Morning Breads
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+                    {quickShelfDairy.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        onInspect={onInspectProduct}
+                        etaMins={etaMins}
+                      />
+                    ))}
                   </div>
-                </article>
-              ))}
-            </div>
-          </section>
+                </section>
+              )}
+
+              {/* Quick Shelf 2: Snacks & Drinks */}
+              {quickShelfSnacks.length > 0 && (
+                <section className="space-y-2.5">
+                  <h2 className="text-sm sm:text-base font-extrabold text-neutral-950">
+                    Chips, Chai &amp; Crisps
+                  </h2>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+                    {quickShelfSnacks.map((product) => (
+                      <ProductCard
+                        key={product.id}
+                        product={product}
+                        onInspect={onInspectProduct}
+                        etaMins={etaMins}
+                      />
+                    ))}
+                  </div>
+                </section>
+              )}
+            </>
+          )}
         </div>
       ) : loadingSearch && !serverSearchPage && localMatchingProducts.length === 0 ? (
         <section

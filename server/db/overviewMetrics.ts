@@ -10,7 +10,7 @@ import type {
   ZoneDemandMetric,
 } from '../../src/utils/dashboardAnalytics.ts';
 import type { Order, OrderStatus, StoreSettings } from '../../src/types/commerce.ts';
-import { SEED_STORE_SETTINGS } from '../../src/data/seedCatalog.ts';
+import { DEFAULT_STORE_SETTINGS } from '../../src/data/storeConfig.ts';
 import { rowToCustomer, rowToMovement, rowToOrder, rowToPayment, rowToProduct, safeJsonParse } from './mappers.ts';
 import { ensureDatabaseReady } from './seedAndBootstrap.ts';
 
@@ -284,8 +284,8 @@ export async function queryAdminOverviewMetrics(
 
   const storeSettings =
     settingsRes.rows.length > 0
-      ? safeJsonParse<StoreSettings>(settingsRes.rows[0].data_json, SEED_STORE_SETTINGS)
-      : SEED_STORE_SETTINGS;
+      ? safeJsonParse<StoreSettings>(settingsRes.rows[0].data_json, DEFAULT_STORE_SETTINGS)
+      : DEFAULT_STORE_SETTINGS;
   const categoryMap = new Map(catsRes.rows.map((r) => [String(r.id), String(r.name)]));
   const zoneMap = new Map(
     zonesRes.rows.map((r) => [

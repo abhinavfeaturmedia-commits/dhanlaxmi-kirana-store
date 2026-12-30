@@ -15,11 +15,12 @@ import {
   validateIndianPincode,
 } from './pricing';
 import {
-  SEED_COUPONS,
-  SEED_DELIVERY_ZONES,
-  SEED_PRODUCTS,
-  SEED_STORE_SETTINGS,
-} from '../data/seedCatalog';
+  TEST_COUPONS,
+  TEST_DELIVERY_ZONES,
+  TEST_ORDERS,
+  TEST_PRODUCTS,
+  TEST_STORE_SETTINGS,
+} from '../test/fixtures';
 
 test('calculates discount percentage accurately', () => {
   assert.equal(calculateDiscountPercent(100, 80), 20);
@@ -28,18 +29,18 @@ test('calculates discount percentage accurately', () => {
 });
 
 test('calculates cart totals, coupon discounts, and free delivery threshold', () => {
-  const atta = SEED_PRODUCTS.find((p) => p.id === 'prod-atta-5kg')!;
-  const milk = SEED_PRODUCTS.find((p) => p.id === 'prod-milk-1l')!;
+  const atta = TEST_PRODUCTS.find((p) => p.id === 'prod-atta-5kg')!;
+  const milk = TEST_PRODUCTS.find((p) => p.id === 'prod-milk-1l')!;
 
   const result = calculateCartTotals({
     cartItems: [
       { productId: atta.id, variantId: atta.variants[0].id, variantLabel: atta.variants[0].label, quantity: 1 },
       { productId: milk.id, variantId: milk.variants[0].id, variantLabel: milk.variants[0].label, quantity: 2 },
     ],
-    products: SEED_PRODUCTS,
-    coupons: SEED_COUPONS,
-    storeSettings: SEED_STORE_SETTINGS,
-    deliveryZones: SEED_DELIVERY_ZONES,
+    products: TEST_PRODUCTS,
+    coupons: TEST_COUPONS,
+    storeSettings: TEST_STORE_SETTINGS,
+    deliveryZones: TEST_DELIVERY_ZONES,
     pincode: '416012',
     couponCode: 'DHAN10',
   });
@@ -53,7 +54,7 @@ test('calculates cart totals, coupon discounts, and free delivery threshold', ()
 });
 
 test('flags stock errors when requested quantity exceeds available inventory', () => {
-  const paneer = SEED_PRODUCTS.find((p) => p.id === 'prod-paneer-200g')!;
+  const paneer = TEST_PRODUCTS.find((p) => p.id === 'prod-paneer-200g')!;
   const result = calculateCartTotals({
     cartItems: [
       {
@@ -63,10 +64,10 @@ test('flags stock errors when requested quantity exceeds available inventory', (
         quantity: paneer.stockQty + 25,
       },
     ],
-    products: SEED_PRODUCTS,
-    coupons: SEED_COUPONS,
-    storeSettings: SEED_STORE_SETTINGS,
-    deliveryZones: SEED_DELIVERY_ZONES,
+    products: TEST_PRODUCTS,
+    coupons: TEST_COUPONS,
+    storeSettings: TEST_STORE_SETTINGS,
+    deliveryZones: TEST_DELIVERY_ZONES,
   });
 
   assert.equal(result.stockErrors.length, 1);
@@ -125,46 +126,34 @@ test('validates Indian phone numbers and 6-digit PIN codes', () => {
 });
 
 test('selects best eligible auto-apply coupon and matches Marathi search aliases', () => {
-  const atta = SEED_PRODUCTS.find((p) => p.id === 'prod-atta-5kg')!;
+  const atta = TEST_PRODUCTS.find((p) => p.id === 'prod-atta-5kg')!;
   const cartItems = [
     { productId: atta.id, variantId: atta.variants[0].id, variantLabel: atta.variants[0].label, quantity: 2 },
   ];
   const calc = calculateCartTotals({
     cartItems,
-    products: SEED_PRODUCTS,
-    coupons: SEED_COUPONS,
-    storeSettings: SEED_STORE_SETTINGS,
-    deliveryZones: SEED_DELIVERY_ZONES,
+    products: TEST_PRODUCTS,
+    coupons: TEST_COUPONS,
+    storeSettings: TEST_STORE_SETTINGS,
+    deliveryZones: TEST_DELIVERY_ZONES,
   });
-  const best = findBestEligibleCoupon(calc.items, calc.subtotal, SEED_COUPONS);
+  const best = findBestEligibleCoupon(calc.items, calc.subtotal, TEST_COUPONS);
   assert.ok(best);
   assert.equal(best?.coupon.code, 'DHAN10');
 
-  const onions = SEED_PRODUCTS.find((p) => p.id === 'prod-onion-1kg')!;
+  const onions = TEST_PRODUCTS.find((p) => p.id === 'prod-onion-1kg')!;
   assert.equal(matchesProductSearch(onions, 'kanda', 'Fruits and Vegetables'), true);
   assert.equal(matchesProductSearch(onions, 'chocolate', 'Fruits and Vegetables'), false);
 });
 
-test('isolates fresh guests from Admin seeded orders and merges cloud catalog with Kolhapur metadata', async () => {
-  const { getCustomerVisibleOrders, mergeProductsWithSeed } = await import('./pricing');
-  const { SEED_ORDERS } = await import('../data/seedCatalog');
-  assert.equal(getCustomerVisibleOrders(SEED_ORDERS, SEED_ORDERS, null, null).length, 0);
+test('isolates fresh guests from other orders', async () => {
+  const { getCustomerVisibleOrders } = await import('./pricing');
+  assert.equal(getCustomerVisibleOrders(TEST_ORDERS, TEST_ORDERS, null, null).length, 0);
 
-  const guestPlaced = { ...SEED_ORDERS[0], id: 'ord-guest-local-1', userId: 'guest', customerPhone: '9876543210' };
-  const visibleToGuest = getCustomerVisibleOrders([guestPlaced, ...SEED_ORDERS], SEED_ORDERS, null, null);
+  const guestPlaced = { ...TEST_ORDERS[0], id: 'ord-guest-local-1', userId: 'guest', customerPhone: '9876543210' };
+  const visibleToGuest = getCustomerVisibleOrders([guestPlaced, ...TEST_ORDERS], TEST_ORDERS, null, null);
   assert.equal(visibleToGuest.length, 1);
   assert.equal(visibleToGuest[0].id, 'ord-guest-local-1');
-
-  const cloudLegacyProd = {
-    ...SEED_PRODUCTS[0],
-    sellingPrice: 31,
-    searchAliases: undefined,
-    attributeBadges: undefined,
-  };
-  const merged = mergeProductsWithSeed([cloudLegacyProd], SEED_PRODUCTS);
-  assert.equal(merged[0].sellingPrice, 31);
-  assert.ok((merged[0].searchAliases?.length || 0) > 0);
-  assert.equal(merged.length, SEED_PRODUCTS.length);
 });
 
 test('supports quoted RFC-4180 CSV fields, Marathi-safe slugs, and variant stock/price normalization', () => {
@@ -177,7 +166,7 @@ test('supports quoted RFC-4180 CSV fields, Marathi-safe slugs, and variant stock
   assert.equal(makeCategorySlug('ताज्या भाज्या', '', 'cat-veg-marathi'), 'cat-veg-marathi');
   assert.equal(makeCategorySlug('Dairy & Bakery!'), 'dairy-bakery');
 
-  const base = SEED_PRODUCTS[0];
+  const base = TEST_PRODUCTS[0];
   const synced = normalizeProductPricingAndStock({
     ...base,
     variants: [

@@ -3,6 +3,9 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "dev": "tsx server.ts",
     "start": "node server.ts",
@@ -19,8 +22,8 @@
     "dotenv": "^17.2.3",
     "eslint": "^10.16.0",
     "express": "^4.21.2",
-    "firebase": "^13.4.0",
-    "hono": "^5.0.3",
+    "firebase": "^13.5.1",
+    "hono": "^5.0.7",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.546.0",
     "motion": "^12.23.24",
@@ -46,5 +49,11 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "wrangler": "^4.174.0"
+  },
+  "overrides": {
+    "hono": "$hono",
+    "@grpc/grpc-js": ">=1.14.7",
+    "minimatch": ">=11.0.31",
+    "glob": ">=15.0.20"
   }
 }

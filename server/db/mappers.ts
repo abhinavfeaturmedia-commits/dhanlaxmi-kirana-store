@@ -38,7 +38,6 @@ export interface StoredPaymentIntent {
   method: 'UPI' | 'UPI_QR';
   status: 'created' | 'pending_utr' | 'paid' | 'failed' | 'refunded';
   isDemoMode: boolean;
-  demoSettlementToken?: { paymentId: string; signature: string };
   paymentId?: string;
   transactionRef?: string;
   upiUri: string;
@@ -394,10 +393,6 @@ export function rowToAuditLog(r: Row): AuditLogEntry {
 }
 
 export function rowToPaymentIntent(r: Row): StoredPaymentIntent {
-  const demoToken = safeJsonParse<{ paymentId: string; signature: string } | undefined>(
-    r.demo_settlement_json,
-    undefined
-  );
   return {
     gatewayOrderId: String(r.gateway_order_id),
     idempotencyKey: String(r.idempotency_key),
@@ -406,8 +401,7 @@ export function rowToPaymentIntent(r: Row): StoredPaymentIntent {
     amountInr: Number(r.amount_inr),
     method: String(r.method) as 'UPI' | 'UPI_QR',
     status: String(r.status) as StoredPaymentIntent['status'],
-    isDemoMode: Boolean(Number(r.is_demo_mode ?? 1)),
-    ...(demoToken ? { demoSettlementToken: demoToken } : {}),
+    isDemoMode: Boolean(Number(r.is_demo_mode ?? 0)),
     ...(r.payment_id ? { paymentId: String(r.payment_id) } : {}),
     ...(r.transaction_ref ? { transactionRef: String(r.transaction_ref) } : {}),
     upiUri: String(r.upi_uri),

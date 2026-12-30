@@ -5,8 +5,9 @@ import type http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createStoreApp, type FirebaseAuthIdentity } from './server.ts';
-import { SEED_PRODUCTS } from './src/data/seedCatalog.ts';
+import { TEST_PRODUCTS } from './src/test/fixtures.ts';
 import { generateDeliverySchedulePlan } from './src/utils/calendar.ts';
+import { hashDriverPin } from './src/utils/deliveryAuth.ts';
 
 async function startTestServer() {
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dk-kirana-test-'));
@@ -74,15 +75,39 @@ async function startTestServer() {
     }
   };
 
-  return { baseUrl, service, close };
+  const seedTestFixtures = async () => {
+    await fetch(`${baseUrl}/api/admin/products/bulk`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({ products: TEST_PRODUCTS }),
+    });
+    const drvPinHash = await hashDriverPin('9822011223', '1234');
+    await fetch(`${baseUrl}/api/admin/staff`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer owner-token' },
+      body: JSON.stringify({
+        id: 'staff-drv-1',
+        name: 'Test Driver One',
+        email: 'driver1@test.local',
+        phone: '9822011223',
+        role: 'delivery_driver',
+        active: true,
+        pinHash: drvPinHash,
+      }),
+    });
+  };
+
+  return { baseUrl, service, seedTestFixtures, close };
 }
 
 test('Server enforces Google-only auth, removed OTP/wallet, hidden cost prices, atomic COD stock, cancel-until-Packed, bank refunds & driver flows', async () => {
-  const { baseUrl, close } = await startTestServer();
+  const { baseUrl, seedTestFixtures, close } = await startTestServer();
   try {
     // 1. Health, removed legacy endpoints & JSON 404 for unknown /api/* route
     const healthRes = await fetch(`${baseUrl}/api/health`);
     assert.equal(healthRes.status, 200);
+    const healthJson = (await healthRes.json()) as { paymentMode: string };
+    assert.equal(healthJson.paymentMode, 'manual_upi');
     const notFoundRes = await fetch(`${baseUrl}/api/non-existent-endpoint`);
     assert.equal(notFoundRes.status, 404);
     assert.ok((notFoundRes.headers.get('content-type') || '').includes('application/json'));
@@ -101,6 +126,48 @@ test('Server enforces Google-only auth, removed OTP/wallet, hidden cost prices, 
     assert.equal(removedVerifyOtpRes.status, 404);
     const removedSseRes = await fetch(`${baseUrl}/api/events`);
     assert.equal(removedSseRes.status, 404);
+
+    // Fresh DB must have zero mock products/orders/customers/coupons/zones and ONLY the 2 real owners
+    const emptyCatalogRes = await fetch(`${baseUrl}/api/catalog`);
+    assert.equal(emptyCatalogRes.status, 200);
+    const emptyCatalog = (await emptyCatalogRes.json()) as {
+      products: unknown[];
+      categories: unknown[];
+      banners: unknown[];
+      coupons: unknown[];
+      deliveryZones: unknown[];
+    };
+    assert.equal(emptyCatalog.products.length, 0);
+    assert.equal(emptyCatalog.coupons.length, 0);
+    assert.equal(emptyCatalog.deliveryZones.length, 0);
+    assert.equal(emptyCatalog.categories.length, 12);
+    assert.equal(emptyCatalog.banners.length, 2);
+
+    const emptyAdminRes = await fetch(`${baseUrl}/api/admin/snapshot`, {
+      headers: { Authorization: 'Bearer owner-token' },
+    });
+    assert.equal(emptyAdminRes.status, 200);
+    const emptyAdmin = (await emptyAdminRes.json()) as {
+      orders: unknown[];
+      customers: unknown[];
+      payments: unknown[];
+      movements: unknown[];
+      auditLogs: unknown[];
+      staff: Array<{ email: string; role: string }>;
+    };
+    assert.equal(emptyAdmin.orders.length, 0);
+    assert.equal(emptyAdmin.customers.length, 0);
+    assert.equal(emptyAdmin.payments.length, 0);
+    assert.equal(emptyAdmin.movements.length, 0);
+    assert.equal(emptyAdmin.auditLogs.length, 0);
+    assert.equal(emptyAdmin.staff.length, 2);
+    assert.deepEqual(
+      emptyAdmin.staff.map((s) => s.email).sort(),
+      ['abhinavgaikwad063@gmail.com', 'avdhutkarande007@gmail.com']
+    );
+
+    // Now populate test-only products & driver fixture for end-to-end flow checks
+    await seedTestFixtures();
 
     // Public catalog & products strip purchasePrice
     const catalogRes = await fetch(`${baseUrl}/api/catalog`);
@@ -133,7 +200,7 @@ test('Server enforces Google-only auth, removed OTP/wallet, hidden cost prices, 
     assert.ok(adminSnap.staff.length > 0);
 
     // 3. Reject unauthenticated create-order & order placement (Google Sign-In required)
-    const atta = SEED_PRODUCTS.find((p) => p.id === 'prod-atta-5kg')!;
+    const atta = TEST_PRODUCTS.find((p) => p.id === 'prod-atta-5kg')!;
     const cartItems = [
       {
         productId: atta.id,
@@ -209,9 +276,26 @@ test('Server enforces Google-only auth, removed OTP/wallet, hidden cost prices, 
       gatewayOrderId: string;
       amountInr: number;
       upiId?: string;
+      demoSettlementToken?: unknown;
+      isDemoMode?: boolean;
     };
     assert.ok(payIntent.amountInr > 100);
     assert.notEqual(payIntent.upiId, 'attacker@upi');
+    assert.equal(payIntent.isDemoMode, false);
+    assert.equal('demoSettlementToken' in payIntent, false);
+
+    // Simulated /api/payments/verify must be blocked when live Razorpay keys are unset
+    const blockedDemoVerify = await fetch(`${baseUrl}/api/payments/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        gatewayOrderId: payIntent.gatewayOrderId,
+        paymentId: 'pay_fake_1',
+        signature: 'sig_fake_1',
+        simulateFailure: true,
+      }),
+    });
+    assert.equal(blockedDemoVerify.status, 400);
 
     // Cross-user status & UTR submission blocked (403)
     const otherStatusRes = await fetch(`${baseUrl}/api/payments/status/${payIntent.gatewayOrderId}`, {
@@ -533,9 +617,10 @@ test('Server enforces Google-only auth, removed OTP/wallet, hidden cost prices, 
 });
 
 test('Server handles Google-verified scheduled Cash on Delivery checkout and malformed API JSON cleanly', async () => {
-  const { baseUrl, service, close } = await startTestServer();
+  const { baseUrl, service, seedTestFixtures, close } = await startTestServer();
   try {
-    const prod = SEED_PRODUCTS.find((p) => p.id === 'prod-atta-5kg') || SEED_PRODUCTS[0];
+    await seedTestFixtures();
+    const prod = TEST_PRODUCTS.find((p) => p.id === 'prod-atta-5kg') || TEST_PRODUCTS[0];
     const variant = prod.variants[0];
     const unitPrice = variant?.sellingPrice ?? prod.sellingPrice ?? 100;
     const initialStock = variant?.stockQty ?? prod.stockQty;
@@ -639,8 +724,9 @@ test('Server handles Google-verified scheduled Cash on Delivery checkout and mal
 });
 
 test('Turso pagination, search, overview metrics, customer persistence, staff-role & R2 media upload work end-to-end', async () => {
-  const { baseUrl, close } = await startTestServer();
+  const { baseUrl, seedTestFixtures, close } = await startTestServer();
   try {
+    await seedTestFixtures();
     // 1. Sync-version polling endpoint must set Cache-Control: no-store
     const verRes = await fetch(`${baseUrl}/api/sync-version`);
     assert.equal(verRes.status, 200);
@@ -711,7 +797,7 @@ test('Turso pagination, search, overview metrics, customer persistence, staff-ro
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
       body: JSON.stringify({
-        items: [{ productId: SEED_PRODUCTS[0].id, variantId: 'v-default', quantity: 2 }],
+        items: [{ productId: TEST_PRODUCTS[0].id, variantId: 'v-default', quantity: 2 }],
         couponCode: 'DHAN10',
       }),
     });
@@ -724,14 +810,14 @@ test('Turso pagination, search, overview metrics, customer persistence, staff-ro
       items: Array<{ productId: string; quantity: number }>;
       couponCode: string;
     };
-    assert.equal(getCartBody.items[0]?.productId, SEED_PRODUCTS[0].id);
+    assert.equal(getCartBody.items[0]?.productId, TEST_PRODUCTS[0].id);
     assert.equal(getCartBody.items[0]?.quantity, 2);
     assert.equal(getCartBody.couponCode, 'DHAN10');
 
     const putPrefRes = await fetch(`${baseUrl}/api/customer/preferences`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
-      body: JSON.stringify({ wishlistIds: [SEED_PRODUCTS[0].id], vegOnlyPreference: true }),
+      body: JSON.stringify({ wishlistIds: [TEST_PRODUCTS[0].id], vegOnlyPreference: true }),
     });
     assert.equal(putPrefRes.status, 200);
     const getPrefRes = await fetch(`${baseUrl}/api/customer/preferences`, {
@@ -740,7 +826,7 @@ test('Turso pagination, search, overview metrics, customer persistence, staff-ro
     const getPrefBody = (await getPrefRes.json()) as {
       preferences: { wishlistIds: string[]; vegOnlyPreference: boolean };
     };
-    assert.deepEqual(getPrefBody.preferences.wishlistIds, [SEED_PRODUCTS[0].id]);
+    assert.deepEqual(getPrefBody.preferences.wishlistIds, [TEST_PRODUCTS[0].id]);
     assert.equal(getPrefBody.preferences.vegOnlyPreference, true);
 
     const addAddrRes = await fetch(`${baseUrl}/api/customer/addresses`, {
@@ -805,7 +891,7 @@ test('Turso pagination, search, overview metrics, customer persistence, staff-ro
     assert.equal(readBytes.length, sampleWebp.length);
 
     // 6. Create an order & verify paginated Admin endpoints + SQL overview-metrics
-    const prod = SEED_PRODUCTS[0];
+    const prod = TEST_PRODUCTS[0];
     const orderCreateRes = await fetch(`${baseUrl}/api/orders`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer customer-token' },
@@ -922,9 +1008,10 @@ test('Turso pagination, search, overview metrics, customer persistence, staff-ro
 });
 
 test('Enforces delivery radius pre-payment, rejects Null Island rider pins, syncs customer records, sanitizes coords & prevents duplicate PIN zones', async () => {
-  const { baseUrl, close } = await startTestServer();
+  const { baseUrl, seedTestFixtures, close } = await startTestServer();
   try {
-    const prod = SEED_PRODUCTS[0];
+    await seedTestFixtures();
+    const prod = TEST_PRODUCTS[0];
     const cartItems = [
       { productId: prod.id, quantity: Math.max(1, Math.ceil(150 / Math.max(1, prod.sellingPrice))) },
     ];

@@ -14,7 +14,6 @@ import {
   XCircle,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { SEED_ORDERS } from '../../data/seedCatalog';
 import { extractDeliverySlotNote, stripDeliverySlotTag } from '../../utils/calendar';
 import {
   buildGoogleMapsDirectionsUrl,
@@ -84,7 +83,7 @@ export const OrderTrackingView: React.FC<OrderTrackingViewProps> = ({
   const [lookupInput, setLookupInput] = useState('');
 
   const customerOrders = useMemo(
-    () => getCustomerVisibleOrders(orders, SEED_ORDERS, user?.uid, null),
+    () => getCustomerVisibleOrders(orders, [], user?.uid, null),
     [orders, user?.uid]
   );
 

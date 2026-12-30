@@ -400,21 +400,34 @@ export const CategoryView: React.FC<CategoryViewProps> = ({
             </section>
           ) : filteredProducts.length === 0 ? (
             <div className="bg-white rounded-2xl border border-[#EAECEF] p-8 text-center space-y-2">
-              <p className="text-sm font-extrabold text-neutral-900">No items match your filters</p>
-              <p className="text-xs text-neutral-500">
-                Try clearing brand or stock filters to see all groceries in this aisle.
-              </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setInStockOnly(false);
-                  setSelectedBrand('all');
-                  setSelectedSubcategory('all');
-                }}
-                className="blinkit-add-btn rounded-lg px-4 py-1.5 text-xs font-extrabold cursor-pointer"
-              >
-                Reset Filters
-              </button>
+              {categoryBaseProducts.length === 0 ? (
+                <>
+                  <p className="text-sm font-extrabold text-neutral-900">
+                    No products in this aisle yet
+                  </p>
+                  <p className="text-xs text-neutral-500">
+                    Fresh items will appear here as soon as {storeSettings.storeName} adds them.
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-sm font-extrabold text-neutral-900">No items match your filters</p>
+                  <p className="text-xs text-neutral-500">
+                    Try clearing brand or stock filters to see all groceries in this aisle.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInStockOnly(false);
+                      setSelectedBrand('all');
+                      setSelectedSubcategory('all');
+                    }}
+                    className="blinkit-add-btn rounded-lg px-4 py-1.5 text-xs font-extrabold cursor-pointer"
+                  >
+                    Reset Filters
+                  </button>
+                </>
+              )}
             </div>
           ) : (
             <div className="space-y-4">

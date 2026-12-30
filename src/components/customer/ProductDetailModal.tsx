@@ -7,7 +7,6 @@ import {
   Plus,
   Search,
   Share2,
-  Star,
   Store,
   X,
 } from 'lucide-react';
@@ -34,15 +33,11 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
     cart,
     products,
     categories,
-    recipes,
     wishlistIds,
-    deliveryZones,
-    selectedPincode,
     storeSettings,
     addToCart,
     updateCartQty,
     toggleWishlist,
-    addRecipeToCart,
     showToast,
   } = useStore();
 
@@ -126,18 +121,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
       )
       .slice(0, 3);
   }, [products, product]);
-
-  const contextualRecipes = useMemo(() => {
-    if (!product) return [];
-    return recipes.filter((r) => r.productIds.includes(product.id)).slice(0, 3);
-  }, [recipes, product]);
-
-  const computeRecipeTotal = (productIds: string[]) =>
-    productIds.reduce((sum, pid) => {
-      const prod = products.find((p) => p.id === pid);
-      if (!prod) return sum;
-      return sum + (prod.variants?.[0]?.sellingPrice ?? prod.sellingPrice);
-    }, 0);
 
   const variants = product
     ? product.variants?.length
@@ -270,10 +253,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                   <span className="inline-flex items-center gap-1 rounded-full bg-[#F4F6FB] px-2.5 py-1 text-[11px] font-bold text-neutral-700">
                     <Clock className="w-3 h-3 text-[#0C831F]" />
                     Same-Day (3h+ prior) · 7-day slots
-                  </span>
-                  <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-600">
-                    <Star className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                    {(product.rating ?? 4.8).toFixed(1)} ({product.reviewCount ?? 1200})
                   </span>
                 </div>
 
@@ -412,70 +391,6 @@ export const ProductDetailModal: React.FC<ProductDetailModalProps> = ({
                       />
                     ))}
                   </div>
-                </section>
-              )}
-
-              {/* Contextual Recipes */}
-              {contextualRecipes.length > 0 && (
-                <section className="bg-white rounded-2xl border border-[#EAECEF] p-3.5 space-y-2.5">
-                  <h2 className="text-sm font-extrabold text-neutral-950">
-                    Recipes with {product.name.split(' ')[0]}
-                  </h2>
-                  {contextualRecipes.length === 1 ? (
-                    <div className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] overflow-hidden grid grid-cols-[96px_1fr] items-stretch">
-                      <img
-                        src={contextualRecipes[0].imageUrl}
-                        alt={contextualRecipes[0].title}
-                        className="w-full h-full object-cover min-h-[88px]"
-                      />
-                      <div className="p-3 flex flex-col justify-between gap-2">
-                        <div>
-                          <span className="inline-block rounded bg-[#F0F9F1] px-1.5 py-0.5 text-[9.5px] font-extrabold text-[#0C831F]">
-                            {contextualRecipes[0].tag}
-                          </span>
-                          <p className="text-xs font-extrabold text-neutral-950 mt-1 line-clamp-2">
-                            {contextualRecipes[0].title}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => addRecipeToCart(contextualRecipes[0].id)}
-                          className="blinkit-btn-primary w-fit rounded-lg px-3 py-2 text-[11px] font-extrabold cursor-pointer tabular-nums"
-                        >
-                          + Add {contextualRecipes[0].productIds.length} items · {formatINR(computeRecipeTotal(contextualRecipes[0].productIds))}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="blinkit-carousel-track gap-2.5 pb-1">
-                      {contextualRecipes.map((rec) => (
-                        <div
-                          key={rec.id}
-                          className="w-[148px] shrink-0 rounded-xl border border-[#EAECEF] overflow-hidden flex flex-col bg-[#F8FAFC]"
-                        >
-                          <div className="aspect-square">
-                            <img
-                              src={rec.imageUrl}
-                              alt={rec.title}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                          <div className="p-2 flex flex-col flex-1">
-                            <p className="text-[11px] font-bold text-neutral-900 line-clamp-2">
-                              {rec.title}
-                            </p>
-                            <button
-                              type="button"
-                              onClick={() => addRecipeToCart(rec.id)}
-                              className="mt-auto pt-1.5 text-[10.5px] font-extrabold text-[#0C831F] text-left cursor-pointer tabular-nums"
-                            >
-                              + Add {rec.productIds.length} items · {formatINR(computeRecipeTotal(rec.productIds))}
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
                 </section>
               )}
             </div>

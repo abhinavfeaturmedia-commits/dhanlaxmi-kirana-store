@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Archive, Edit2, Loader2, Plus, Trash2, Upload, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { GENERATED_IMAGES } from '../../data/seedCatalog';
+import { ARTWORK_PRESETS } from '../../data/storeConfig';
 import {
   calculateDiscountPercent,
   formatINR,
@@ -18,33 +18,31 @@ import type { Product, ProductVariant } from '../../types/commerce';
 
 const UNIT_PRESETS = ['100g', '250g', '500g', '1kg', '2kg', '5kg', '500ml', '1 litre', '1 piece', '1 pack'];
 
-const SAMPLE_CSV = `name,brand,categoryId,sku,unit,mrp,purchasePrice,sellingPrice,stockQty,minStockThreshold,taxPercent
-Organic Jaggery Powder,Dhanlaxmi Harvest,cat-staples,DK-ST-099,500g,125,88,108,35,8,5
-Roasted Makhana Fox Nuts,Haldiram's,cat-snacks,DK-SN-099,100g,140,98,119,24,6,12`;
+const CSV_TEMPLATE = 'name,brand,categoryId,sku,unit,mrp,purchasePrice,sellingPrice,stockQty,minStockThreshold,taxPercent\n';
 
 const IMAGE_PRESETS = [
   { label: 'No Photo (Category Icon)', url: '' },
-  { label: 'Fruits & Vegetables', url: GENERATED_IMAGES.fruitsVeg },
-  { label: 'Dairy & Bakery', url: GENERATED_IMAGES.dairyBakery },
-  { label: 'Staples & Pantry', url: GENERATED_IMAGES.heroStaples },
-  { label: 'Snacks & Beverages', url: GENERATED_IMAGES.snacksBeverages },
-  { label: 'Spices & Masalas', url: GENERATED_IMAGES.spicesMasalas },
-  { label: 'Morning Produce', url: GENERATED_IMAGES.heroProduce },
-  { label: 'Biscuits & Chocolates', url: GENERATED_IMAGES.biscuitsChocolates },
-  { label: 'Personal Care', url: GENERATED_IMAGES.personalCare },
-  { label: 'Cleaning & Laundry', url: GENERATED_IMAGES.cleaningProducts },
-  { label: 'Beverages', url: GENERATED_IMAGES.beverages },
-  { label: 'Frozen Foods', url: GENERATED_IMAGES.frozenFoods },
-  { label: 'Baby Care', url: GENERATED_IMAGES.babyCare },
-  { label: 'Household & Tissue', url: GENERATED_IMAGES.householdTissue },
-  { label: 'Potatoes (Batata)', url: GENERATED_IMAGES.kolhapurBatata },
-  { label: 'Coriander (Kothimbir)', url: GENERATED_IMAGES.kolhapurKothimbir },
-  { label: 'Yelakki Bananas', url: GENERATED_IMAGES.kolhapurBanana },
-  { label: 'Kolhapuri Gul & Poha', url: GENERATED_IMAGES.kolhapurGulPoha },
-  { label: 'Roasted Almonds', url: GENERATED_IMAGES.roastedAlmonds },
-  { label: 'Gokul Malai Dahi', url: GENERATED_IMAGES.gokulDahi },
-  { label: 'Mustard Oil', url: GENERATED_IMAGES.mustardOil },
-  { label: 'Yelakki Bananas Photo', url: GENERATED_IMAGES.yelakkiBananas },
+  { label: 'Fruits & Vegetables', url: ARTWORK_PRESETS.fruitsVeg },
+  { label: 'Dairy & Bakery', url: ARTWORK_PRESETS.dairyBakery },
+  { label: 'Staples & Pantry', url: ARTWORK_PRESETS.heroStaples },
+  { label: 'Snacks & Beverages', url: ARTWORK_PRESETS.snacksBeverages },
+  { label: 'Spices & Masalas', url: ARTWORK_PRESETS.spicesMasalas },
+  { label: 'Morning Produce', url: ARTWORK_PRESETS.heroProduce },
+  { label: 'Biscuits & Chocolates', url: ARTWORK_PRESETS.biscuitsChocolates },
+  { label: 'Personal Care', url: ARTWORK_PRESETS.personalCare },
+  { label: 'Cleaning & Laundry', url: ARTWORK_PRESETS.cleaningProducts },
+  { label: 'Beverages', url: ARTWORK_PRESETS.beverages },
+  { label: 'Frozen Foods', url: ARTWORK_PRESETS.frozenFoods },
+  { label: 'Baby Care', url: ARTWORK_PRESETS.babyCare },
+  { label: 'Household & Tissue', url: ARTWORK_PRESETS.householdTissue },
+  { label: 'Potatoes (Batata)', url: ARTWORK_PRESETS.kolhapurBatata },
+  { label: 'Coriander (Kothimbir)', url: ARTWORK_PRESETS.kolhapurKothimbir },
+  { label: 'Yelakki Bananas', url: ARTWORK_PRESETS.kolhapurBanana },
+  { label: 'Kolhapuri Gul & Poha', url: ARTWORK_PRESETS.kolhapurGulPoha },
+  { label: 'Roasted Almonds', url: ARTWORK_PRESETS.roastedAlmonds },
+  { label: 'Gokul Malai Dahi', url: ARTWORK_PRESETS.gokulDahi },
+  { label: 'Mustard Oil', url: ARTWORK_PRESETS.mustardOil },
+  { label: 'Yelakki Bananas Photo', url: ARTWORK_PRESETS.yelakkiBananas },
 ];
 
 export const AdminProducts: React.FC = () => {
@@ -81,7 +79,7 @@ export const AdminProducts: React.FC = () => {
   const [savingProduct, setSavingProduct] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
   const [showBulkModal, setShowBulkModal] = useState(false);
-  const [csvText, setCsvText] = useState(SAMPLE_CSV);
+  const [csvText, setCsvText] = useState(CSV_TEMPLATE);
   const [csvError, setCsvError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -216,7 +214,7 @@ export const AdminProducts: React.FC = () => {
       brand: 'Dhanlaxmi Harvest',
       sku: `DK-${Math.floor(1000 + Math.random() * 9000)}`,
       barcode: '',
-      imageUrl: GENERATED_IMAGES.fruitsVeg,
+      imageUrl: ARTWORK_PRESETS.fruitsVeg,
       unit: '500g',
       mrp: 100,
       purchasePrice: 75,

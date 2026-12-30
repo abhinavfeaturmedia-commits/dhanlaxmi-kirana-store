@@ -3,7 +3,6 @@ import {
   Award,
   Bookmark,
   BookOpen,
-  ChefHat,
   ChevronLeft,
   ChevronRight,
   Copy,
@@ -27,7 +26,6 @@ import {
   X,
 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { SEED_ORDERS } from '../../data/seedCatalog';
 import {
   formatINR,
   getCustomerVisibleOrders,
@@ -59,7 +57,6 @@ interface CustomerAccountViewProps {
 type AccountSection =
   | 'orders'
   | 'addresses'
-  | 'recipes'
   | 'payments'
   | 'rewards'
   | 'preferences'
@@ -68,7 +65,6 @@ type AccountSection =
 const SECTION_TITLES: Record<AccountSection, string> = {
   orders: 'Your orders',
   addresses: 'Address book',
-  recipes: 'Bookmarked recipes',
   payments: 'Payment settings',
   rewards: 'Your collected rewards',
   preferences: 'Pure Veg Mode',
@@ -142,17 +138,13 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
     applyDeliverySelection,
     orders,
     coupons,
-    recipes,
     wishlistIds,
-    bookmarkedRecipeIds,
     vegOnlyPreference,
     setVegOnlyPreference,
     appearanceMode,
     setAppearanceMode,
     totalLifetimeSavings,
     reorderFromOrder,
-    addRecipeToCart,
-    toggleBookmarkRecipe,
     storeSettings,
     showToast,
   } = useStore();
@@ -317,13 +309,9 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
   const activeCoupons = coupons.filter(
     (c) => c.active && (!c.expiresAt || new Date(c.expiresAt).getTime() > Date.now())
   );
-  const bookmarkedRecipesList = useMemo(
-    () => recipes.filter((r) => bookmarkedRecipeIds.includes(r.id)),
-    [recipes, bookmarkedRecipeIds]
-  );
 
   const customerOrders = useMemo(
-    () => getCustomerVisibleOrders(orders, SEED_ORDERS, user?.uid, null),
+    () => getCustomerVisibleOrders(orders, [], user?.uid, null),
     [orders, user?.uid]
   );
 
@@ -441,7 +429,7 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                   showToast(val ? 'Pure Veg Mode enabled' : 'Showing all groceries');
                 }}
                 label="Pure Veg Mode"
-                description="Hide non-veg items across Home, Search & Recipes"
+                description="Hide non-veg items across Home & Search"
                 accent="green"
                 size="sm"
                 labelPosition="left"
@@ -463,20 +451,6 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                 <span className="inline-flex items-center gap-3">
                   <BookOpen className="w-4 h-4 text-neutral-500" />
                   Address book ({savedAddresses.length})
-                </span>
-                <ChevronRight className="w-4 h-4 text-neutral-400" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => openSection('recipes')}
-                className={`w-full px-4 py-3 flex items-center justify-between text-left text-xs cursor-pointer ${
-                  activeSection === 'recipes' ? 'bg-[#F0F9F1] font-extrabold text-[#0C831F]' : 'font-semibold text-neutral-800 hover:bg-neutral-50'
-                }`}
-              >
-                <span className="inline-flex items-center gap-3">
-                  <ChefHat className="w-4 h-4 text-neutral-500" />
-                  Bookmarked recipes ({bookmarkedRecipeIds.length})
                 </span>
                 <ChevronRight className="w-4 h-4 text-neutral-400" />
               </button>
@@ -681,65 +655,11 @@ export const CustomerAccountView: React.FC<CustomerAccountViewProps> = ({
                     showToast(val ? 'Pure Veg mode enabled' : 'Showing all groceries');
                   }}
                   label="Pure Vegetarian Mode"
-                  description="Hide non-vegetarian products across Home, Search, and Recipes"
+                  description="Hide non-vegetarian products across Home and Search"
                   accent="green"
                   labelPosition="left"
                 />
               </div>
-            </section>
-          )}
-
-          {/* BOOKMARKED RECIPES */}
-          {activeSection === 'recipes' && (
-            <section className="bg-white rounded-3xl border border-[#EAECEF] p-5 space-y-4">
-              <div>
-                <h2 className="text-base font-extrabold text-neutral-950">Bookmarked recipes</h2>
-                <p className="text-xs text-neutral-500">
-                  Your saved Kolhapuri &amp; home-style meal kits for 1-tap grocery baskets
-                </p>
-              </div>
-              {bookmarkedRecipesList.length === 0 ? (
-                <p className="text-xs text-neutral-500 py-6 text-center">
-                  Tap the bookmark icon on any cooking idea on Home to save recipes here.
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  {bookmarkedRecipesList.map((rec) => (
-                    <div
-                      key={rec.id}
-                      className="rounded-2xl border border-[#EAECEF] bg-[#F8FAFC] p-3 flex items-center gap-3"
-                    >
-                      <img
-                        src={rec.imageUrl}
-                        alt={rec.title}
-                        className="w-16 h-16 rounded-xl object-cover shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs font-extrabold text-neutral-950 truncate">{rec.title}</p>
-                        <p className="text-[11px] text-neutral-500">
-                          {rec.prepMins} mins · {rec.productIds.length} items
-                        </p>
-                        <div className="mt-2 flex items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => addRecipeToCart(rec.id)}
-                            className="blinkit-add-btn rounded-lg px-2.5 py-1 text-[10px] font-extrabold cursor-pointer"
-                          >
-                            + Add All
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => toggleBookmarkRecipe(rec.id)}
-                            className="text-[10px] text-neutral-500 underline cursor-pointer"
-                          >
-                            Remove
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
             </section>
           )}
 

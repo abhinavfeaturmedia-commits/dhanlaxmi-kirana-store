@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Edit2, KeyRound, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
-import { GENERATED_IMAGES } from '../../data/seedCatalog';
+import { ARTWORK_PRESETS } from '../../data/storeConfig';
 import { hashDriverPin, isValidDriverPin, normalizeIndianPhone } from '../../utils/deliveryAuth';
 import { formatINR, validateIndianPhone } from '../../utils/pricing';
 import { AppleSwitch } from '../ui/AppleSwitch';
@@ -17,11 +17,11 @@ import type { Banner, Coupon, DeliveryZone, StaffMember, StaffRole } from '../..
 const LocationPinPicker = React.lazy(() => import('../maps/LocationPinPicker'));
 
 const BANNER_IMAGES = [
-  { label: 'Fresh Morning Produce', url: GENERATED_IMAGES.heroProduce },
-  { label: 'Staples & Pantry', url: GENERATED_IMAGES.heroStaples },
-  { label: 'Dairy & Bakery', url: GENERATED_IMAGES.dairyBakery },
-  { label: 'Spices & Kolhapur Masalas', url: GENERATED_IMAGES.spicesMasalas },
-  { label: 'Snacks & Beverages', url: GENERATED_IMAGES.snacksBeverages },
+  { label: 'Fresh Morning Produce', url: ARTWORK_PRESETS.heroProduce },
+  { label: 'Staples & Pantry', url: ARTWORK_PRESETS.heroStaples },
+  { label: 'Dairy & Bakery', url: ARTWORK_PRESETS.dairyBakery },
+  { label: 'Spices & Kolhapur Masalas', url: ARTWORK_PRESETS.spicesMasalas },
+  { label: 'Snacks & Beverages', url: ARTWORK_PRESETS.snacksBeverages },
 ];
 
 export const AdminDelivery: React.FC = () => {
@@ -450,7 +450,7 @@ export const AdminSettings: React.FC = () => {
     subtitle: '',
     ctaLabel: 'Shop Now',
     targetCategoryId: categories[0]?.id || '',
-    imageUrl: GENERATED_IMAGES.heroProduce,
+    imageUrl: ARTWORK_PRESETS.heroProduce,
     sortOrder: banners.length + 1,
     active: true,
   });
@@ -482,7 +482,7 @@ export const AdminSettings: React.FC = () => {
         subtitle: '',
         ctaLabel: 'Shop Now',
         targetCategoryId: categories[0]?.id || '',
-        imageUrl: GENERATED_IMAGES.heroStaples,
+        imageUrl: ARTWORK_PRESETS.heroStaples,
         sortOrder: banners.length + 2,
         active: true,
       });
@@ -813,7 +813,7 @@ export const AdminSettings: React.FC = () => {
                     subtitle: '',
                     ctaLabel: 'Shop Now',
                     targetCategoryId: categories[0]?.id || '',
-                    imageUrl: GENERATED_IMAGES.heroProduce,
+                    imageUrl: ARTWORK_PRESETS.heroProduce,
                     sortOrder: banners.length + 1,
                     active: true,
                   })

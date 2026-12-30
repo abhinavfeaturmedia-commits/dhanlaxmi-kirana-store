@@ -498,7 +498,6 @@ export const AdminPayments: React.FC = () => {
                   <td className="px-4 py-3 text-neutral-700 font-medium">{p.customerName}</td>
                   <td className="px-4 py-3 text-neutral-600">
                     {p.method.replace('_', ' ')}
-                    {p.isDemoMode ? ' (Demo)' : ''}
                   </td>
                   <td className="px-4 py-3 font-mono-num text-neutral-500">
                     {p.transactionRef || 'Awaiting collection'}

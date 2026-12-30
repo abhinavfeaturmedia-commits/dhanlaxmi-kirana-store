@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Bell, BellRing, Bookmark, ChevronDown, Clock, Minus, Plus, Star, X } from 'lucide-react';
+import { Bell, BellRing, Bookmark, ChevronDown, Clock, Minus, Plus, X } from 'lucide-react';
 import { useStore } from '../../context/StoreContext';
 import { calculateDiscountPercent, formatINR } from '../../utils/pricing';
 import { ProductVisual } from '../ProductVisual';
@@ -11,12 +11,6 @@ interface ProductCardProps {
   compact?: boolean;
   showRemoveFromWishlist?: boolean;
   etaMins?: number;
-}
-
-function formatReviewCount(count?: number): string {
-  if (!count) return '1.2k';
-  if (count >= 1000) return `${(count / 1000).toFixed(1).replace(/\.0$/, '')}k`;
-  return String(count);
 }
 
 export const ProductCard: React.FC<ProductCardProps> = ({
@@ -253,15 +247,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({
             {product.name}
           </button>
 
-          {/* Row 3: Compact 1-line Meta (Rating + Same-Day / Low Stock) */}
+          {/* Row 3: Compact 1-line Meta (Same-Day / Low Stock) */}
           {!compact && (
             <div className="mt-1 flex items-center gap-1.5 text-[10.5px] text-neutral-500 min-h-[16px] overflow-hidden">
-              <span className="inline-flex items-center gap-0.5 text-amber-600 font-bold shrink-0">
-                <Star className="w-2.5 h-2.5 fill-amber-400 text-amber-400" aria-hidden="true" />
-                {(product.rating ?? 4.8).toFixed(1)}
-              </span>
               {!isOutOfStock && availableStock <= product.minStockThreshold ? (
-                <span className="text-[#D97706] font-bold truncate">· {availableStock} left</span>
+                <span className="text-[#D97706] font-bold truncate">Only {availableStock} left</span>
               ) : (
                 <span className="inline-flex items-center gap-0.5 truncate">
                   <Clock className="w-2.5 h-2.5 text-[#0C831F] shrink-0" aria-hidden="true" />

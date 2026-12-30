@@ -117,7 +117,7 @@ export class TursoStoreService extends TursoCatalogRepo {
   public async getPublicConfig() {
     const settings = await this.getStoreSettings();
     return {
-      paymentMode: this.isLiveRazorpay ? ('live_razorpay' as const) : ('isolated_demo' as const),
+      paymentMode: this.isLiveRazorpay ? ('live_razorpay' as const) : ('manual_upi' as const),
       razorpayKeyId: this.isLiveRazorpay ? this.razorpayKeyId : null,
       storeUpiId: settings.upiId || this.envUpiId,
       storeUpiName: settings.upiPayeeName || this.envUpiName,
@@ -641,7 +641,7 @@ export class TursoStoreService extends TursoCatalogRepo {
           ok: true,
           data: {
             ...existing,
-            keyId: this.isLiveRazorpay ? this.razorpayKeyId : 'demo_isolated_gateway',
+            keyId: this.isLiveRazorpay ? this.razorpayKeyId : null,
             deduplicated: true,
           },
         };
@@ -649,8 +649,8 @@ export class TursoStoreService extends TursoCatalogRepo {
     }
 
     const amountPaise = Math.round(safeAmount * 100);
-    let gatewayOrderId = `order_demo_${randomHex(8)}`;
-    const isDemoMode = !this.isLiveRazorpay;
+    let gatewayOrderId = `order_upi_${randomHex(8)}`;
+    const isDemoMode = false;
 
     if (this.isLiveRazorpay) {
       const rzpRes = await fetch('https://api.razorpay.com/v1/orders', {
@@ -698,13 +698,6 @@ export class TursoStoreService extends TursoCatalogRepo {
       any: upiUri,
     };
 
-    const signingSecret = await this.getPaymentSigningSecret();
-    const demoPaymentId = isDemoMode ? `pay_demo_${randomHex(6)}` : undefined;
-    const demoSignature =
-      isDemoMode && demoPaymentId
-        ? await computeHmacHex(`${gatewayOrderId}|${demoPaymentId}`, signingSecret)
-        : undefined;
-
     const intent: StoredPaymentIntent = {
       gatewayOrderId,
       idempotencyKey: safeIdemKey,
@@ -714,9 +707,6 @@ export class TursoStoreService extends TursoCatalogRepo {
       method: paymentMethod,
       status: 'created',
       isDemoMode,
-      ...(demoPaymentId && demoSignature
-        ? { demoSettlementToken: { paymentId: demoPaymentId, signature: demoSignature } }
-        : {}),
       upiUri,
       upiAppUris,
       ...(ownerUid ? { ownerUid } : {}),
@@ -738,8 +728,8 @@ export class TursoStoreService extends TursoCatalogRepo {
         intent.amountInr,
         intent.method,
         intent.status,
-        intent.isDemoMode ? 1 : 0,
-        intent.demoSettlementToken ? JSON.stringify(intent.demoSettlementToken) : null,
+        0,
+        null,
         null,
         null,
         intent.upiUri,
@@ -754,7 +744,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       ok: true,
       data: {
         ...intent,
-        keyId: this.isLiveRazorpay ? this.razorpayKeyId : 'demo_isolated_gateway',
+        keyId: this.isLiveRazorpay ? this.razorpayKeyId : null,
       },
     };
   }
@@ -766,7 +756,7 @@ export class TursoStoreService extends TursoCatalogRepo {
     simulateFailure?: boolean;
   }) {
     await ensureDatabaseReady(this.db);
-    const { gatewayOrderId, paymentId, signature, simulateFailure } = params;
+    const { gatewayOrderId, paymentId, signature } = params;
     if (!gatewayOrderId || !paymentId || !signature) {
       return { statusCode: 400, body: { verified: false, error: 'Missing payment verification fields.' } };
     }
@@ -776,17 +766,12 @@ export class TursoStoreService extends TursoCatalogRepo {
       return { statusCode: 404, body: { verified: false, error: 'Payment order not found or expired.' } };
     }
 
-    if (simulateFailure && intent.isDemoMode) {
-      await this.db.execute({
-        sql: `UPDATE payment_intents SET status = 'failed' WHERE gateway_order_id = ?`,
-        args: [gatewayOrderId],
-      });
+    if (!this.isLiveRazorpay) {
       return {
-        statusCode: 402,
+        statusCode: 400,
         body: {
           verified: false,
-          status: 'failed',
-          error: 'Simulated UPI bank decline in Demo Mode. You can retry payment safely.',
+          error: 'Online payment gateway verification is unavailable. Please submit your 12-digit UPI UTR reference or choose Cash on Delivery.',
         },
       };
     }
@@ -825,7 +810,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       return { statusCode: 400, body: { verified: false, error: 'Payment signature verification failed.' } };
     }
 
-    const utrRef = intent.isDemoMode ? `DEMO-UTR-${randomHex(4).toUpperCase()}` : paymentId;
+    const utrRef = paymentId;
     const now = new Date().toISOString();
     await this.db.batch(
       [
@@ -1128,9 +1113,9 @@ export class TursoStoreService extends TursoCatalogRepo {
       if (intent.status === 'paid') {
         resolvedPaymentStatus = 'paid';
         paymentTransactionId = intent.transactionRef || '';
-        isDemoPayment = intent.isDemoMode;
+        isDemoPayment = false;
         resolvedOrderNumber = intent.orderNumber || resolvedOrderNumber;
-        historyNote = intent.isDemoMode ? 'Verified in Isolated Demo UPI Mode' : 'Verified UPI payment received';
+        historyNote = 'Verified UPI payment received';
       } else if (intent.status === 'pending_utr') {
         resolvedPaymentStatus = 'pending';
         paymentTransactionId = intent.transactionRef || '';
@@ -1997,8 +1982,8 @@ export class TursoStoreService extends TursoCatalogRepo {
     }
 
     const cleanReason = String(params.reason || 'Bank refund').trim().slice(0, 200);
-    let refundId = `rfnd_${this.isLiveRazorpay && !order.isDemoPayment ? 'live' : 'demo'}_${randomHex(5)}`;
-    const isDemoRefund = !this.isLiveRazorpay || Boolean(order.isDemoPayment);
+    let refundId = `rfnd_${this.isLiveRazorpay && !order.isDemoPayment ? 'live' : 'manual'}_${randomHex(5)}`;
+    const isDemoRefund = false;
 
     if (
       this.isLiveRazorpay &&
@@ -2622,7 +2607,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       if (!(await safeTimingEqual(params.signature, expectedSig))) {
         return { statusCode: 400, body: { verified: false, error: 'Payment signature verification failed.' } };
       }
-      const txRef = intent?.isDemoMode ? `DEMO-QR-${randomHex(4).toUpperCase()}` : params.paymentId;
+      const txRef = params.paymentId;
       await this.db.batch(
         [
           ...(intent
@@ -2644,7 +2629,7 @@ export class TursoStoreService extends TursoCatalogRepo {
         statusCode: 200,
         body: {
           verified: true,
-          mode: intent?.isDemoMode ? 'demo_hmac_verified' : 'gateway_verified',
+          mode: 'gateway_verified',
           gatewayOrderId: cleanGatewayId,
           transactionRef: txRef,
           amountInr: safeAmount,
@@ -2699,26 +2684,6 @@ export class TursoStoreService extends TursoCatalogRepo {
           mode: 'utr_recorded_pending_check',
           gatewayOrderId: intent?.gatewayOrderId || cleanGatewayId || null,
           transactionRef: utrRef,
-          amountInr: safeAmount,
-          verifiedAt: now,
-        },
-      };
-    }
-
-    if (params.driverConfirmed && intent?.isDemoMode) {
-      const safeOrd = targetOrder.orderNumber.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 24);
-      const txRef = `QR-UNVERIFIED-${safeOrd}-${randomHex(3).toUpperCase()}`;
-      await this.db.execute({
-        sql: `UPDATE payment_intents SET status = 'pending_utr', transaction_ref = ? WHERE gateway_order_id = ?`,
-        args: [txRef, intent.gatewayOrderId],
-      });
-      return {
-        statusCode: 200,
-        body: {
-          verified: true,
-          mode: 'demo_qr_pending_check',
-          gatewayOrderId: intent.gatewayOrderId,
-          transactionRef: txRef,
           amountInr: safeAmount,
           verifiedAt: now,
         },
@@ -2824,7 +2789,7 @@ export class TursoStoreService extends TursoCatalogRepo {
       if (isCodOrder) {
         const autoReconciled =
           params.collectionMethod === 'UPI_QR' &&
-          (resolvedTxRef.startsWith('pay_') || resolvedTxRef.startsWith('DEMO-QR-'));
+          resolvedTxRef.startsWith('pay_');
         await tx.execute({
           sql: `UPDATE payments SET status = 'success', transaction_ref = ?, reconciled = ?, cod_collection_method = ?, collected_by_driver_id = ?, collected_by_driver_name = ?, updated_at = ? WHERE order_id = ?`,
           args: [

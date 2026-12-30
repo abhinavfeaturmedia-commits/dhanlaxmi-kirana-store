@@ -143,7 +143,7 @@ export const DeliveryLoginForm: React.FC<DeliveryLoginFormProps> = ({
                 setPhone(digits.length > 10 ? digits.slice(-10) : digits);
                 if (serverError) setServerError(null);
               }}
-              placeholder="9822011223"
+              placeholder="10-digit mobile number"
               className={`dk-validated flex-1 min-h-[46px] rounded-xl border border-[#DCE1EA] bg-white px-3.5 text-base sm:text-sm font-semibold font-mono-num text-neutral-950 placeholder:font-sans placeholder:font-normal placeholder:text-neutral-400 focus:border-[#0C831F] focus:ring-2 focus:ring-[#0C831F]/15 focus:outline-none ${
                 showPhoneError ? 'user-invalid-fallback' : ''
               }`}
